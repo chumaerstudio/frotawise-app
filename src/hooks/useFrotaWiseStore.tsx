@@ -187,7 +187,7 @@ const FrotaWiseContext = createContext<FrotaWiseContextValue | null>(null);
 function useLocalState<T>(
   key: string,
   initial: T,
-  normalize?: (val: any) => T
+  normalize?: (val: unknown) => T
 ): [T, React.Dispatch<React.SetStateAction<T>>] {
   const [state, setState] = useState<T>(initial);
   const [hydrated, setHydrated] = useState(false);
@@ -234,25 +234,30 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
   const [company, setCompany] = useLocalState<EmpresaConfig>(
     'ecofrota_v3_company',
     liveMode ? {...INITIAL_COMPANY, nomeEmpresa: 'Carregando empresa...', cnpj: ''} : INITIAL_COMPANY,
-    (c) => ({
-      ...INITIAL_COMPANY,
-      ...c,
-      regrasPneus: { ...INITIAL_COMPANY.regrasPneus, ...(c?.regrasPneus || {}) },
-      regrasModelos: Array.isArray(c?.regrasModelos) ? c.regrasModelos : [],
-      regrasManutencao: Array.isArray(c?.regrasManutencao) ? c.regrasManutencao : [],
-      centrosCusto: Array.isArray(c?.centrosCusto)
-        ? c.centrosCusto.map((centro: any) => ({
-            ...centro,
-            ativo: centro?.ativo !== false,
-            regrasPneus: { ...INITIAL_COMPANY.regrasPneus, ...(centro?.regrasPneus || {}) },
-            regrasModelos: Array.isArray(centro?.regrasModelos) ? centro.regrasModelos : [],
-            regrasManutencao: Array.isArray(centro?.regrasManutencao) ? centro.regrasManutencao : [],
-            kmAlertaPreventiva: centro?.kmAlertaPreventiva == null || !Number.isFinite(Number(centro.kmAlertaPreventiva))
-              ? KM_AVISO_PREVENTIVA
-              : Math.max(0, Number(centro.kmAlertaPreventiva)),
-          }))
-        : [],
-    })
+    (value) => {
+      const config = value && typeof value === 'object' && !Array.isArray(value)
+        ? value as Partial<EmpresaConfig>
+        : {};
+      return {
+        ...INITIAL_COMPANY,
+        ...config,
+        regrasPneus: { ...INITIAL_COMPANY.regrasPneus, ...(config.regrasPneus || {}) },
+        regrasModelos: Array.isArray(config.regrasModelos) ? config.regrasModelos : [],
+        regrasManutencao: Array.isArray(config.regrasManutencao) ? config.regrasManutencao : [],
+        centrosCusto: Array.isArray(config.centrosCusto)
+          ? config.centrosCusto.map((centro) => ({
+              ...centro,
+              ativo: centro?.ativo !== false,
+              regrasPneus: { ...INITIAL_COMPANY.regrasPneus, ...(centro?.regrasPneus || {}) },
+              regrasModelos: Array.isArray(centro?.regrasModelos) ? centro.regrasModelos : [],
+              regrasManutencao: Array.isArray(centro?.regrasManutencao) ? centro.regrasManutencao : [],
+              kmAlertaPreventiva: centro?.kmAlertaPreventiva == null || !Number.isFinite(Number(centro.kmAlertaPreventiva))
+                ? KM_AVISO_PREVENTIVA
+                : Math.max(0, Number(centro.kmAlertaPreventiva)),
+            }))
+          : [],
+      };
+    }
   );
   const [theme, setTheme] = useLocalState<'light' | 'dark'>('ecofrota_v3_theme', 'light');
   const [vehicles, setVehicles] = useLocalState<Veiculo[]>('ecofrota_v3_vehicles', liveMode ? [] : INITIAL_VEHICLES);
@@ -335,7 +340,7 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
       setSelectedChassisVehicleId(prev => d.vehicles.some(v => v.id === prev) ? prev : (d.vehicles[0]?.id || ''));
       setHasLoadedLiveData(true);
       setLiveError(null);
-    } catch (error: any) {
+    } catch (error) {
       if (generation !== liveRefreshGeneration.current) return;
       setLiveError(friendlyError(error, 'Não foi possível carregar as informações. Tente novamente.'));
       throw error;

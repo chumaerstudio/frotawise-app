@@ -83,19 +83,27 @@ export function validarCustoFixo(c: Pick<CustoFixo, 'veiculoId' | 'descricao' | 
 export function normalizarCustosFixos(arr: unknown): CustoFixo[] {
   if (!Array.isArray(arr)) return [];
   return arr
-    .filter((c) => c && typeof c === 'object')
-    .map((c: any) => ({
-      id: String(c.id),
-      veiculoId: String(c.veiculoId || ''),
-      categoria: CATEGORIAS_CUSTO_FIXO.includes(c.categoria) ? c.categoria : 'Outros',
-      descricao: String(c.descricao || ''),
-      valorMensal: Number(c.valorMensal) || 0,
-      diaVencimento: Math.max(1, Math.min(31, Math.trunc(Number(c.diaVencimento) || 10))),
-      inicio: ymDe(c.inicio),
-      fim: c.fim ? ymDe(c.fim) : null,
-      ativo: c.ativo !== false,
-      integrarFinanceiro: c.integrarFinanceiro !== false,
-      formaPagamento: String(c.formaPagamento || 'Boleto'),
-      obs: c.obs || '',
-    }));
+    .filter((item): item is Record<string, unknown> =>
+      item !== null && typeof item === 'object' && !Array.isArray(item)
+    )
+    .map((c) => {
+      const categoria = typeof c.categoria === 'string'
+        && CATEGORIAS_CUSTO_FIXO.includes(c.categoria as CategoriaCustoFixo)
+        ? c.categoria as CategoriaCustoFixo
+        : 'Outros';
+      return {
+        id: String(c.id ?? ''),
+        veiculoId: String(c.veiculoId || ''),
+        categoria,
+        descricao: String(c.descricao || ''),
+        valorMensal: Number(c.valorMensal) || 0,
+        diaVencimento: Math.max(1, Math.min(31, Math.trunc(Number(c.diaVencimento) || 10))),
+        inicio: ymDe(String(c.inicio || '')),
+        fim: c.fim ? ymDe(String(c.fim)) : null,
+        ativo: c.ativo !== false,
+        integrarFinanceiro: c.integrarFinanceiro !== false,
+        formaPagamento: String(c.formaPagamento || 'Boleto'),
+        obs: String(c.obs || ''),
+      };
+    });
 }

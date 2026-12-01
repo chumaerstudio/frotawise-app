@@ -2,7 +2,7 @@
 export function normalizeStoredValue<T>(
   value: unknown,
   initial: T,
-  normalize?: (value: any) => T
+  normalize?: (value: unknown) => T
 ): T {
   try {
     const candidate: unknown = normalize ? normalize(value) : value;

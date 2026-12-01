@@ -83,18 +83,20 @@ export function sincronizarDespesaAbastecimento(
 export function normalizarViagens(arr: unknown): Viagem[] {
   if (!Array.isArray(arr)) return [];
   return arr
-    .filter((t) => t && typeof t === 'object')
-    .map((t: any) => ({
-      id: String(t.id),
+    .filter((item): item is Record<string, unknown> =>
+      item !== null && typeof item === 'object' && !Array.isArray(item)
+    )
+    .map((t) => ({
+      id: String(t.id ?? ''),
       numero: n(t.numero),
       veiculoId: String(t.veiculoId || ''),
       data: String(t.data || ''),
-      origem: t.origem || '',
-      destino: t.destino || '',
+      origem: String(t.origem || ''),
+      destino: String(t.destino || ''),
       kmInicial: n(t.kmInicial),
       kmFinal: t.kmFinal === null || t.kmFinal === undefined || t.kmFinal === '' ? null : n(t.kmFinal),
-      itens: Array.isArray(t.itens) ? t.itens : [],
-      despesas: Array.isArray(t.despesas) ? t.despesas : [],
-      obs: t.obs || '',
+      itens: Array.isArray(t.itens) ? t.itens as Viagem['itens'] : [],
+      despesas: Array.isArray(t.despesas) ? t.despesas as Viagem['despesas'] : [],
+      obs: String(t.obs || ''),
     }));
 }

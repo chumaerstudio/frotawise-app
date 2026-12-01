@@ -56,16 +56,19 @@ export const multaOriginalDaNic = (fines: Multa[], nic: Multa): Multa | undefine
 /** Multas originais (não NIC) que podem receber um lançamento de NIC. */
 export const multasVinculaveis = (fines: Multa[]): Multa[] => fines.filter((f) => !ehNic(f));
 
-export const normalizarMultas = (arr: unknown): Multa[] =>
-  Array.isArray(arr)
-    ? garantirCodigosMultas(
-        arr.map((f: any) => ({
-          tipoLancamento: 'Multa' as const,
-          multaOrigemId: null,
-          ...f,
-        }))
-      )
-    : [];
+export const normalizarMultas = (arr: unknown): Multa[] => {
+  if (!Array.isArray(arr)) return [];
+  const multas = arr
+    .filter((item): item is Record<string, unknown> =>
+      item !== null && typeof item === 'object' && !Array.isArray(item)
+    )
+    .map((f) => ({
+      tipoLancamento: 'Multa' as const,
+      multaOrigemId: null,
+      ...f,
+    } as Multa));
+  return garantirCodigosMultas(multas);
+};
 
 /** Normaliza texto de placa para busca (sem hífen/espaço, minúsculo). */
 export const normPlaca = (s?: string): string =>

@@ -56,7 +56,10 @@ export function ChassisView({ layout, eixos, categoria, renderSlot, zoomed = fal
   const stageH = asset.height + PAD_TOP + PAD_BOTTOM;
   // Por padrão, mostra o chassi inteiro; a opção Ampliar aumenta a representação.
   const fittedScale = boxW ? Math.min(0.9, (boxW - 8) / stageW) : 0.7;
-  const scale = zoomed ? Math.max(0.58, fittedScale) : Math.max(0.19, fittedScale);
+  // Carretas com menos eixos normalmente têm conjunto visual mais compacto.
+  // A escala acompanha a quantidade configurada sem distorcer as posições dos pneus.
+  const carretaSizeFactor = isCarreta ? 0.84 + ((Math.max(2, Math.min(6, eixos)) - 2) / 4) * 0.10 : 1;
+  const scale = (zoomed ? Math.max(0.58, fittedScale) : Math.max(0.19, fittedScale)) * carretaSizeFactor;
 
   const cell = (
     slot: ChassisSlot,

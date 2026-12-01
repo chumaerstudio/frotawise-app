@@ -260,8 +260,8 @@ import { buildPayables } from '@/services/financeiroLocal';
 import { getChassisAsset } from '@/services/chassisAssets';
 import type { CustoFixo } from '@/types/frotawise';
 
-describe('Chassi do Bitruck (4 eixos)', () => {
-  it('2 eixos dianteiros simples e 2 traseiros duplos', () => {
+describe('Chassi do cavalo de 4 eixos', () => {
+  it('mantém um eixo dianteiro, um intermediário e tandem duplo na traseira', () => {
     const l = getVehicleChassisSlots(4);
     expect(l.axles.map((a) => a.single)).toEqual([true, true, false, false]);
     expect(l.axles[1].leftSlots).toHaveLength(1);

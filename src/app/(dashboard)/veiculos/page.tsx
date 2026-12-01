@@ -13,6 +13,7 @@ export default function VeiculosPage() {
   const router = useRouter();
   const { usuario } = useAuth();
   const {
+    company,
     vehicles,
     tires,
     maintenances,
@@ -42,6 +43,8 @@ export default function VeiculosPage() {
     const ok = await runLiveMutation('patch', `/veiculos/${editing.id}`, {
       placa: editing.placa, uf: editing.uf, modelo: editing.modelo,
       categoria: editing.categoria, eixos: editing.eixos, status: editing.status,
+      renavam: editing.renavam || '', chassi: editing.chassi || '',
+      centroCustoId: editing.centroCustoId || null,
       // O hodômetro não é alterado em uma edição administrativa simples.
     }, 'Veículo atualizado.');
     if (ok) setEditing(null);
@@ -59,6 +62,9 @@ export default function VeiculosPage() {
           <Field label="Quantidade de eixos"><input type="number" className="inp" value={editing.eixos} min="2" max="6" onChange={e=>setEditing({...editing,eixos:Number(e.target.value)})}/></Field>
           <Field label="Situação"><select className="inp" value={editing.status} onChange={e=>setEditing({...editing,status:e.target.value as typeof editing.status})}>
             <option value="Operando">Operando</option><option value="Manutenção">Manutenção</option></select></Field>
+          <Field label="Renavam"><input className="inp mono" inputMode="numeric" maxLength={11} value={editing.renavam || ''} onChange={e=>setEditing({...editing,renavam:e.target.value.replace(/\D/g,'').slice(0,11)})}/></Field>
+          <Field label="Chassi / VIN"><input className="inp mono" maxLength={30} value={editing.chassi || ''} onChange={e=>setEditing({...editing,chassi:e.target.value.toUpperCase().trimStart()})}/></Field>
+          <Field label="Centro de Custo"><select className="inp" value={editing.centroCustoId || ''} onChange={e=>setEditing({...editing,centroCustoId:e.target.value || null})}><option value="">Sem classificação</option>{(company.centrosCusto || []).filter(centro=>centro.ativo).map(centro=><option key={centro.id} value={centro.id}>{centro.nome}</option>)}</select></Field>
         </div>
         <p className="ef-field-help">O hodômetro é atualizado pelos lançamentos da operação, não por esta edição.</p>
         <div className="flex flex-wrap justify-end gap-2"><Btn type="button" disabled={pendingMutationCount > 0} onClick={()=>setEditing(null)}>Cancelar</Btn><Btn type="submit" v="primary" loading={pendingMutationCount > 0} loadingLabel="Salvando…">Salvar alterações</Btn></div>

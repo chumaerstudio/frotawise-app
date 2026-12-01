@@ -349,7 +349,11 @@ export default function PneusHubPage() {
 
               <div className="ef-chassis-side">
                 <div className="ef-tire-stock-tray">
-                  <div className="ef-tire-stock-title"><div><b>Pneus disponíveis para montagem</b><p>Selecione um pneu e depois uma posição no chassi. Você também pode arrastar.</p></div><Chip tone="gray">{unmounted.length} disponíveis</Chip></div>
+                  <div className="ef-tire-stock-title"><div><b>Pneus disponíveis para montagem</b><p>Selecione um pneu e depois uma posição no chassi. Você também pode arrastar.</p></div><div className="flex items-center gap-2 shrink-0">{sel && <RowActionsMenu label={`Ações do pneu ${sel.fogo}`} actions={[
+                    { label: 'Estocar', icon: Package, onClick: () => openTireOperationModal(sel, 'Estocar') },
+                    { label: 'Recapar', icon: Disc, onClick: () => openTireOperationModal(sel, 'Recapar') },
+                    { label: 'Sucatear', icon: Trash2, danger: true, onClick: () => openTireOperationModal(sel, 'Sucatear') },
+                  ]} />}<Chip tone="gray">{unmounted.length} disponíveis</Chip></div></div>
                   <div className="ef-tire-stock-strip">
                     {unmounted.length === 0 ? <span className="ef-t12" style={{ color: 'var(--mute)' }}>Nenhum pneu disponível com os filtros atuais.</span> : unmounted.map(t => (
                       <TireChip key={t.id} t={t} selected={selectedTireForActionId === t.id}
@@ -556,7 +560,7 @@ export default function PneusHubPage() {
                 {tires.map((t) => {
                   const veh = vehicles.find((v) => v.id === t.veiculoAtualId);
                   const st = getTireRecapStyle(t.recapagens);
-                  const lim = getTireLimits(t, company);
+                  const lim = getTireLimits(t, company, veh?.centroCustoId);
                   const pct = Math.min(
                     100,
                     ((Number(t.kmTotal) || 0) / (lim.kmSucatear || 1)) * 100

@@ -163,8 +163,9 @@ export interface VehicleChassisLayout {
 }
 
 /**
- * Quantos eixos dianteiros têm um pneu por lado (eixo simples).
- * Bitruck (4 eixos): os DOIS eixos dianteiros são simples e os dois traseiros são duplos.
+ * Quantos eixos dianteiros/intermediários têm um pneu por lado (eixo simples).
+ * Cavalo 4 eixos: 1 eixo dianteiro + 1 eixo intermediário simples; os 2 eixos traseiros
+ * formam o conjunto duplo de tração (posições visuais 3 e 4 no chassi).
  * Demais configurações: só o 1º eixo é simples.
  */
 export const singleAxleCount = (eixos: number): number => (Math.trunc(Number(eixos)) === 4 ? 2 : 1);

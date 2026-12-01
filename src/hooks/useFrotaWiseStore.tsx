@@ -240,6 +240,18 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
       regrasPneus: { ...INITIAL_COMPANY.regrasPneus, ...(c?.regrasPneus || {}) },
       regrasModelos: Array.isArray(c?.regrasModelos) ? c.regrasModelos : [],
       regrasManutencao: Array.isArray(c?.regrasManutencao) ? c.regrasManutencao : [],
+      centrosCusto: Array.isArray(c?.centrosCusto)
+        ? c.centrosCusto.map((centro: any) => ({
+            ...centro,
+            ativo: centro?.ativo !== false,
+            regrasPneus: { ...INITIAL_COMPANY.regrasPneus, ...(centro?.regrasPneus || {}) },
+            regrasModelos: Array.isArray(centro?.regrasModelos) ? centro.regrasModelos : [],
+            regrasManutencao: Array.isArray(centro?.regrasManutencao) ? centro.regrasManutencao : [],
+            kmAlertaPreventiva: centro?.kmAlertaPreventiva == null || !Number.isFinite(Number(centro.kmAlertaPreventiva))
+              ? KM_AVISO_PREVENTIVA
+              : Math.max(0, Number(centro.kmAlertaPreventiva)),
+          }))
+        : [],
     })
   );
   const [theme, setTheme] = useLocalState<'light' | 'dark'>('ecofrota_v3_theme', 'light');
@@ -430,11 +442,10 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
     if (!company || !company.regrasPneus || !Array.isArray(tires)) {
       return alerts;
     }
-    const r = company.regrasPneus;
-
     tires.forEach((t) => {
-      const lim = getTireLimits(t, company);
       const veh = (vehicles ?? []).find((v) => v.id === t.veiculoAtualId);
+      const lim = getTireLimits(t, company, veh?.centroCustoId);
+      const r = lim.regras || company.regrasPneus;
       const localLabel = veh
         ? `${veh.placa} (${t.posicaoAtual || 'Montado'})`
         : t.localEstoque || 'Almoxarifado';
@@ -472,6 +483,21 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
           instrucao: r.msgEstocar,
           motivo: 'Classificado para retirada e estocagem no almoxarifado',
         });
+      } else if (lim.kmAlerta > 0) {
+        const kmAtual = Number(t.kmTotal) || 0;
+        const proximoAlvo = Number.isFinite(lim.kmRecapar) && kmAtual < lim.kmRecapar
+          ? lim.kmRecapar
+          : lim.kmSucatear;
+        const distancia = proximoAlvo - kmAtual;
+        if (Number.isFinite(proximoAlvo) && distancia > 0 && distancia <= lim.kmAlerta) {
+          alerts.push({
+            tire: t,
+            tipo: 'Atencao',
+            localLabel,
+            instrucao: `Antecedência de alerta configurada: ${formatNumber(lim.kmAlerta)} km.`,
+            motivo: `Faltam ${formatNumber(distancia)} km para ${proximoAlvo === lim.kmRecapar ? 'a próxima recapagem' : 'o limite de sucateamento'} (${formatNumber(proximoAlvo)} km).`,
+          });
+        }
       }
     });
     return alerts;
@@ -587,8 +613,16 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
       return ult || { km: Number(v.kmAtual) || 0, data: null, origem: 'Cadastro do veículo' as const };
     };
 
-    (Array.isArray(vehicles) ? vehicles : []).forEach((v) =>
-      (company?.regrasManutencao || []).forEach((r) => {
+    (Array.isArray(vehicles) ? vehicles : []).forEach((v) => {
+      const centro = (company?.centrosCusto || []).find((item) => item.id === v.centroCustoId && item.ativo);
+      const regrasPreventivas = centro?.regrasManutencao?.length
+        ? centro.regrasManutencao
+        : (company?.regrasManutencao || []);
+      const valorAlerta = Number(centro?.kmAlertaPreventiva);
+      const limiteAlerta = centro && Number.isFinite(valorAlerta)
+        ? Math.max(0, valorAlerta)
+        : KM_AVISO_PREVENTIVA;
+      regrasPreventivas.forEach((r) => {
         if (r.modelo && normTxt(r.modelo) !== normTxt(v.modelo)) return;
         const alvoPeca = normTxt(r.peca);
         const feitos = maintenances.filter((m) => {
@@ -623,12 +657,12 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
           restante,
           atual,
           status:
-            restante <= 0 ? 'vencida' : restante <= KM_AVISO_PREVENTIVA ? 'proxima' : 'ok',
+            restante <= 0 ? 'vencida' : restante <= limiteAlerta ? 'proxima' : 'ok',
         });
       })
-    );
+    });
     return out;
-  }, [vehicles, maintenances, fuelings, trips, company.regrasManutencao]);
+  }, [vehicles, maintenances, fuelings, trips, company.regrasManutencao, company.centrosCusto]);
 
   const tireAlerts = liveMode ? remoteTireAlerts : locallyComputedTireAlerts;
   const preventiveList = liveMode ? remotePreventiveList : locallyComputedPreventiveList;

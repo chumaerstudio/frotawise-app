@@ -60,6 +60,20 @@ export interface EmpresaConfig {
   regrasModelos: RegraModeloPneu[];
   regrasPneus: RegrasGeraisPneu;
   regrasManutencao: RegraManutencaoPreventiva[];
+  /** Centros de custo classificam veículos e podem sobrescrever limites operacionais. */
+  centrosCusto?: CentroCusto[];
+}
+
+export interface CentroCusto {
+  id: string;
+  nome: string;
+  descricao?: string;
+  ativo: boolean;
+  regrasPneus: RegrasGeraisPneu;
+  regrasModelos: RegraModeloPneu[];
+  regrasManutencao: RegraManutencaoPreventiva[];
+  /** Antecedência, em KM, para exibir alertas no Dashboard. */
+  kmAlertaPreventiva: number;
 }
 
 export interface HistoricoPneu {
@@ -136,6 +150,10 @@ export interface Veiculo {
   modelo: string;
   categoria: string;
   eixos: number;
+  /** Dados de identificação exibidos somente na ficha do veículo. */
+  renavam?: string;
+  chassi?: string;
+  centroCustoId?: string | null;
   kmAtual: number;
   kmBase?: number | null;
   status: StatusVeiculo;

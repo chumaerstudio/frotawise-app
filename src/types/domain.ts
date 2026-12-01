@@ -59,6 +59,9 @@ export interface VeiculoApiDTO {
   modelo: string;
   categoria: string;
   eixos: number;
+  renavam?: string | null;
+  chassi?: string | null;
+  centroCustoId?: string | null;
   kmAtual: number;
   kmBase: number | null;
   status: StatusVeiculo;

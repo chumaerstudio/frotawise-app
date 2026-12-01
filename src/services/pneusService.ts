@@ -10,6 +10,7 @@ export const INITIAL_COMPANY: EmpresaConfig = {
   logoUrl: '',
   regrasModelos: [],
   regrasManutencao: [],
+  centrosCusto: [],
   regrasPneus: {
     kmEstocar: 40000,
     kmRecapar: 75000,
@@ -17,6 +18,7 @@ export const INITIAL_COMPANY: EmpresaConfig = {
     msgEstocar: 'Retirar do veículo e enviar ao almoxarifado para reserva/rodízio.',
     msgRecapar: 'Enviar carcaça para recapadora credenciada e atualizar ciclo.',
     msgSucatear: 'Descarte técnico obrigatório. Carcaça no limite de segurança.',
+    alertaProximidadeKm: 5000,
   },
 };
 
@@ -130,18 +132,34 @@ export const findTireRule = (
 
 export const getTireLimits = (
   tire: Pick<Pneu, 'marca' | 'medida' | 'recapagens'>,
-  company: EmpresaConfig
+  company: EmpresaConfig,
+  centroCustoId?: string | null
 ) => {
-  const g = company.regrasPneus;
-  const rule = findTireRule(tire, company.regrasModelos);
-  if (!rule) return { kmRecapar: g.kmRecapar, kmSucatear: g.kmSucatear, etapa: null, rule: null };
+  const centro = (company.centrosCusto || []).find((item) => item.id === centroCustoId && item.ativo);
+  const regrasPneus = centro?.regrasPneus || company.regrasPneus;
+  const regrasModelos = centro?.regrasModelos?.length ? centro.regrasModelos : company.regrasModelos;
+  const g = regrasPneus;
+  const rule = findTireRule(tire, regrasModelos);
+  const kmAlerta = Math.max(0, Number(g.alertaProximidadeKm) || 0);
+  if (!rule) return {
+    kmRecapar: g.kmRecapar,
+    kmSucatear: g.kmSucatear,
+    kmEstocar: g.kmEstocar,
+    kmAlerta,
+    etapa: null,
+    rule: null,
+    regras: g,
+  };
   const rc = Number(tire.recapagens) || 0;
   const alvo = Number([rule.km1, rule.km2, rule.km3][rc]);
   return {
     kmRecapar: rc >= 3 ? Infinity : alvo > 0 ? alvo : g.kmRecapar,
     kmSucatear: Number(rule.kmSucata) > 0 ? Number(rule.kmSucata) : g.kmSucatear,
+    kmEstocar: g.kmEstocar,
+    kmAlerta,
     etapa: rc < 3 ? rc + 1 : null,
     rule,
+    regras: g,
   };
 };
 

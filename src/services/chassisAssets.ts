@@ -14,6 +14,7 @@ export interface ChassisAsset {
 export const CHASSIS_ASSETS: Record<number, ChassisAsset> = {
   2: { src: '/chassi/chassi-2-eixos.webp', width: 845, height: 443, axles: [194, 687] },
   3: { src: '/chassi/chassi-3-eixos.webp', width: 1015, height: 443, axles: [194, 687, 857] },
+  // Cavalo 4 eixos: dianteiro, intermediário e tandem traseiro (dois eixos na parte de trás).
   4: { src: '/chassi/chassi-4-eixos.webp', width: 1185, height: 443, axles: [194, 364, 857, 1027] },
   5: { src: '/chassi/chassi-5-eixos.webp', width: 1355, height: 443, axles: [194, 364, 857, 1027, 1197] },
   6: { src: '/chassi/chassi-6-eixos.webp', width: 1525, height: 443, axles: [194, 364, 534, 1027, 1197, 1367] },

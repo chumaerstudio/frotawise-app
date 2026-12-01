@@ -172,7 +172,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const navItems = [
     {
       href: '/',
-      label: 'Visão geral',
+      label: 'Dashboard',
       sub: 'Indicadores, despesas e ordens de ação da frota',
       icon: LayoutDashboard,
       badge: tireAlerts.length || null,
@@ -227,18 +227,18 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       group: 'Operação',
     },
     {
-      href: '/financeiro',
-      label: 'Financeiro',
-      sub: 'Pagamentos a vencer, vencidos e pagos por categoria',
-      icon: DollarSign,
-      badge: null,
-      group: 'Controle',
-    },
-    {
       href: '/custos-multas?aba=fixed',
       label: 'Custos fixos',
       sub: 'Compromissos recorrentes por veículo',
       icon: CalendarClock,
+      badge: null,
+      group: 'Controle',
+    },
+    {
+      href: '/financeiro',
+      label: 'Financeiro',
+      sub: 'Pagamentos a vencer, vencidos e pagos por categoria',
+      icon: DollarSign,
       badge: null,
       group: 'Controle',
     },

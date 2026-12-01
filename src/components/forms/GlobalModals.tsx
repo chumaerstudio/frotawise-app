@@ -151,7 +151,7 @@ export const GlobalModals: React.FC = () => {
     }
   }, [tireActionModal, vehicles]);
 
-  const emptyVehicle = { placa: '', uf: 'SP', modelo: '', categoria: '', eixos: 3, kmAtual: '' };
+  const emptyVehicle = { placa: '', uf: 'SP', modelo: '', categoria: '', eixos: 3, kmAtual: '', renavam: '', chassi: '', centroCustoId: '' };
   const [vehicleForm, setVehicleForm] = useState(emptyVehicle);
 
   const emptyTire = {
@@ -617,6 +617,8 @@ export const GlobalModals: React.FC = () => {
         placa: vehicleForm.placa.toUpperCase().trim(), uf: vehicleForm.uf.toUpperCase().trim() || 'MG',
         modelo: vehicleForm.modelo.trim() || vehicleForm.categoria.trim(),
         categoria: vehicleForm.categoria.trim(), eixos: Number(vehicleForm.eixos),
+        renavam: vehicleForm.renavam.trim(), chassi: vehicleForm.chassi.trim(),
+        centroCustoId: vehicleForm.centroCustoId || null,
         kmAtual: Math.max(0, Number(vehicleForm.kmAtual) || 0),
         kmBase: Math.max(0, Number(vehicleForm.kmAtual) || 0), status: 'Operando',
       }, 'Veículo cadastrado.').then(ok => {
@@ -636,6 +638,9 @@ export const GlobalModals: React.FC = () => {
       modelo: vehicleForm.modelo.trim() || vehicleForm.categoria.trim(),
       categoria: vehicleForm.categoria.trim(),
       eixos: Math.max(2, Math.min(6, Number(vehicleForm.eixos) || 3)),
+      renavam: vehicleForm.renavam.trim(),
+      chassi: vehicleForm.chassi.trim(),
+      centroCustoId: vehicleForm.centroCustoId || null,
       kmAtual: Number(vehicleForm.kmAtual) || 0,
       kmBase: Number(vehicleForm.kmAtual) || 0,
       status: 'Operando' as const,
@@ -1332,6 +1337,15 @@ export const GlobalModals: React.FC = () => {
             ))}
           </div>
 
+          <div className="card p-4 space-y-2">
+            <div className="ef-t13 font-semibold">Informações do veículo</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><div className="ef-t12" style={{ color: 'var(--mute)' }}>Renavam</div><div className="mono ef-t13 font-medium">{v.renavam || 'Não informado'}</div></div>
+              <div><div className="ef-t12" style={{ color: 'var(--mute)' }}>Chassi / VIN</div><div className="mono ef-t13 font-medium break-all">{v.chassi || 'Não informado'}</div></div>
+              <div className="sm:col-span-2"><div className="ef-t12" style={{ color: 'var(--mute)' }}>Centro de Custo</div><div className="ef-t13 font-medium">{(company.centrosCusto || []).find((centro) => centro.id === v.centroCustoId)?.nome || 'Sem classificação'}</div></div>
+            </div>
+          </div>
+
           <div className="card p-4">
             <div className="flex items-end justify-between">
               <div>
@@ -1362,7 +1376,7 @@ export const GlobalModals: React.FC = () => {
               <div className="px-5">
                 {mountedTires.map((t, i) => {
                   const st = getTireRecapStyle(t.recapagens);
-                  const lim = getTireLimits(t, company);
+                  const lim = getTireLimits(t, company, v.centroCustoId);
                   const pct = Math.min(100, ((Number(t.kmTotal) || 0) / (lim.kmSucatear || 1)) * 100);
                   const barC =
                     t.kmTotal >= lim.kmSucatear
@@ -1846,6 +1860,21 @@ export const GlobalModals: React.FC = () => {
                 value={vehicleForm.modelo}
                 onChange={(e) => setVehicleForm({ ...vehicleForm, modelo: e.target.value })}
               />
+            </Field>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Renavam (opcional)">
+                <input className="inp mono" inputMode="numeric" maxLength={11} placeholder="Somente números" value={vehicleForm.renavam} onChange={(e) => setVehicleForm({ ...vehicleForm, renavam: e.target.value.replace(/\D/g, '').slice(0, 11) })} />
+              </Field>
+              <Field label="Chassi / VIN (opcional)">
+                <input className="inp mono" maxLength={30} placeholder="Número de identificação" value={vehicleForm.chassi} onChange={(e) => setVehicleForm({ ...vehicleForm, chassi: e.target.value.toUpperCase().trimStart() })} />
+              </Field>
+            </div>
+            <Field label="Centro de Custo">
+              <select className="inp" value={vehicleForm.centroCustoId} onChange={(e) => setVehicleForm({ ...vehicleForm, centroCustoId: e.target.value })}>
+                <option value="">Sem classificação</option>
+                {(company.centrosCusto || []).filter((centro) => centro.ativo).map((centro) => <option key={centro.id} value={centro.id}>{centro.nome}</option>)}
+              </select>
+              <p className="ef-t12 mt-1" style={{ color: 'var(--mute)' }}>O Centro de Custo define os limites de pneus e manutenção aplicados a este veículo.</p>
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Eixos (2 a 6)">

@@ -1,12 +1,12 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Database, Download, Upload, Settings, CheckCircle2, Plus, Wrench } from 'lucide-react';
+import { Database, Download, Upload, Settings, CheckCircle2, Plus, Wrench, Pencil, Trash2, Building2 } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { APP_VERSION, CATEGORIAS_MANUTENCAO, SCHEMA_VERSION, formatNumber } from '@/services/api';
 import { findTireRule, normMedida, normTxt } from '@/services/pneusService';
 import { Btn, Chip, Empty, Field, SectionHead, cx } from '@/components/ui';
-import { RegraManutencaoPreventiva, RegraModeloPneu } from '@/types/frotawise';
+import { CentroCusto, RegraManutencaoPreventiva, RegraModeloPneu } from '@/types/frotawise';
 import { httpClient } from '@/lib/http/client';
 import { normalizarViagens } from '@/services/viagensService';
 import { normalizarMultas } from '@/services/multasService';
@@ -41,6 +41,13 @@ export default function MalhaPneusConfigPage() {
   const [maintRuleForm, setMaintRuleForm] = useState(emptyMRule);
   const [editingMaintRuleId, setEditingMaintRuleId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [editingCentroId, setEditingCentroId] = useState<string | null>(null);
+  const [centroForm, setCentroForm] = useState({
+    nome: '', descricao: '', kmEstocar: '40000', kmRecapar: '75000', kmSucatear: '130000',
+    alertaPneusKm: '5000', alertaPreventivaKm: '500',
+  });
+  const [centroTireRule, setCentroTireRule] = useState({ marca: '', medida: '', km1: '', km2: '', km3: '', kmSucata: '' });
+  const [centroMaintRule, setCentroMaintRule] = useState({ modelo: '', categoria: '', peca: '', km: '' });
 
   const r = company.regrasPneus;
   const setRule = (k: 'kmEstocar' | 'kmRecapar' | 'kmSucatear', v: string) =>
@@ -99,8 +106,103 @@ export default function MalhaPneusConfigPage() {
       nomeEmpresa: company.nomeEmpresa, cnpj: company.cnpj, logoUrl: company.logoUrl,
       regrasPneus: {kmEstocar: company.regrasPneus.kmEstocar, kmRecapar: company.regrasPneus.kmRecapar,
         kmSucatear: company.regrasPneus.kmSucatear, msgEstocar: company.regrasPneus.msgEstocar,
-        msgRecapar: company.regrasPneus.msgRecapar, msgSucatear: company.regrasPneus.msgSucatear}
+        msgRecapar: company.regrasPneus.msgRecapar, msgSucatear: company.regrasPneus.msgSucatear,
+        alertaProximidadeKm: company.regrasPneus.alertaProximidadeKm},
+      centrosCusto: company.centrosCusto || [],
     }, 'Configurações da empresa salvas.');
+  };
+
+  const persistCentros = (centros: CentroCusto[], mensagem: string) => {
+    setCompany((prev) => ({ ...prev, centrosCusto: centros }));
+    if (liveMode) {
+      return runLiveMutation('put', '/empresa/config', {
+        nomeEmpresa: company.nomeEmpresa, cnpj: company.cnpj, logoUrl: company.logoUrl,
+        regrasPneus: company.regrasPneus, regrasModelos: company.regrasModelos,
+        regrasManutencao: company.regrasManutencao, centrosCusto: centros,
+      }, mensagem);
+    }
+    showToast(mensagem);
+  };
+
+  const resetCentroForm = () => {
+    setEditingCentroId(null);
+    setCentroForm({ nome: '', descricao: '', kmEstocar: String(r.kmEstocar || 40000), kmRecapar: String(r.kmRecapar || 75000), kmSucatear: String(r.kmSucatear || 130000), alertaPneusKm: String(r.alertaProximidadeKm ?? 5000), alertaPreventivaKm: '500' });
+    setCentroTireRule({ marca: '', medida: '', km1: '', km2: '', km3: '', kmSucata: '' });
+    setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
+  };
+
+  const saveCentro = (event: React.FormEvent) => {
+    event.preventDefault();
+    const nome = centroForm.nome.trim();
+    if (!nome) return;
+    const current = (company.centrosCusto || []).find((item) => item.id === editingCentroId);
+    const centro: CentroCusto = {
+      id: current?.id || `cc-${Date.now()}`,
+      nome,
+      descricao: centroForm.descricao.trim(),
+      ativo: current?.ativo !== false,
+      regrasPneus: {
+        ...(current?.regrasPneus || company.regrasPneus),
+        kmEstocar: Math.max(0, Number(centroForm.kmEstocar) || 0),
+        kmRecapar: Math.max(0, Number(centroForm.kmRecapar) || 0),
+        kmSucatear: Math.max(0, Number(centroForm.kmSucatear) || 0),
+        alertaProximidadeKm: Math.max(0, Number(centroForm.alertaPneusKm) || 0),
+      },
+      regrasModelos: current?.regrasModelos || [],
+      regrasManutencao: current?.regrasManutencao || [],
+      kmAlertaPreventiva: Math.max(0, Number(centroForm.alertaPreventivaKm) || 0),
+    };
+    const next = current
+      ? (company.centrosCusto || []).map((item) => item.id === centro.id ? centro : item)
+      : [...(company.centrosCusto || []), centro];
+    persistCentros(next, current ? 'Centro de Custo atualizado.' : 'Centro de Custo cadastrado.');
+    setEditingCentroId(centro.id);
+  };
+
+  const editCentro = (centro: CentroCusto) => {
+    setEditingCentroId(centro.id);
+    setCentroForm({
+      nome: centro.nome, descricao: centro.descricao || '',
+      kmEstocar: String(centro.regrasPneus?.kmEstocar ?? r.kmEstocar),
+      kmRecapar: String(centro.regrasPneus?.kmRecapar ?? r.kmRecapar),
+      kmSucatear: String(centro.regrasPneus?.kmSucatear ?? r.kmSucatear),
+      alertaPneusKm: String(centro.regrasPneus?.alertaProximidadeKm ?? 5000),
+      alertaPreventivaKm: String(centro.kmAlertaPreventiva ?? 500),
+    });
+  };
+
+  const updateCentro = (id: string, updater: (centro: CentroCusto) => CentroCusto, message: string) => {
+    const next = (company.centrosCusto || []).map((centro) => centro.id === id ? updater(centro) : centro);
+    persistCentros(next, message);
+  };
+
+  const addCentroTireRule = (event: React.FormEvent) => {
+    event.preventDefault();
+    const centro = (company.centrosCusto || []).find((item) => item.id === editingCentroId);
+    if (!centro || !centroTireRule.marca.trim()) return;
+    const item: RegraModeloPneu = {
+      id: `ccp-${Date.now()}`, marca: centroTireRule.marca.trim(), medida: centroTireRule.medida.trim(),
+      km1: Number(centroTireRule.km1) || 0, km2: Number(centroTireRule.km2) || 0,
+      km3: Number(centroTireRule.km3) || 0, kmSucata: Number(centroTireRule.kmSucata) || 0,
+    };
+    if (![item.km1, item.km2, item.km3, item.kmSucata].some((value) => value > 0)) {
+      showToast('Informe pelo menos um limite de quilometragem para o pneu.', 'warning');
+      return;
+    }
+    updateCentro(centro.id, (value) => ({ ...value, regrasModelos: [...value.regrasModelos, item] }), 'Regra de pneu vinculada ao Centro de Custo.');
+    setCentroTireRule({ marca: '', medida: '', km1: '', km2: '', km3: '', kmSucata: '' });
+  };
+
+  const addCentroMaintRule = (event: React.FormEvent) => {
+    event.preventDefault();
+    const centro = (company.centrosCusto || []).find((item) => item.id === editingCentroId);
+    if (!centro || !centroMaintRule.categoria || !centroMaintRule.peca.trim() || !(Number(centroMaintRule.km) > 0)) return;
+    const item: RegraManutencaoPreventiva = {
+      id: `ccm-${Date.now()}`, modelo: centroMaintRule.modelo.trim(), categoria: centroMaintRule.categoria,
+      peca: centroMaintRule.peca.trim(), km: Math.round(Number(centroMaintRule.km)),
+    };
+    updateCentro(centro.id, (value) => ({ ...value, regrasManutencao: [...value.regrasManutencao, item] }), 'Regra de manutenção vinculada ao Centro de Custo.');
+    setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
   };
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -280,7 +382,7 @@ export default function MalhaPneusConfigPage() {
 
   return (
     <div className="space-y-5">
-      <div className="ef-config-intro"><div><span className="ef-overline">ADMINISTRAÇÃO</span><h2>Configurações da empresa</h2><p>Identidade, parâmetros operacionais e cópias dos dados.</p></div><nav aria-label="Seções de configurações"><a href="#config-empresa">Empresa</a><a href="#config-pneus">Regras de pneus</a><a href="#config-preventivas">Preventivas</a><a href="#config-backup">Backup e importação</a></nav></div>
+      <div className="ef-config-intro"><div><span className="ef-overline">ADMINISTRAÇÃO</span><h2>Configurações da empresa</h2><p>Identidade, parâmetros operacionais e cópias dos dados.</p></div><nav aria-label="Seções de configurações"><a href="#config-empresa">Empresa</a><a href="#config-centros">Centros de custo</a><a href="#config-pneus">Regras de pneus</a><a href="#config-preventivas">Preventivas</a><a href="#config-backup">Backup e importação</a></nav></div>
       <div className="ef-g-2">
         <div id="config-backup" className="card p-6 space-y-5 ef-rise ef-scroll-anchor">
           <div className="flex items-center gap-3">
@@ -395,9 +497,92 @@ export default function MalhaPneusConfigPage() {
               />
             </Field>
           </div>
+          <Field label="Antecedência do alerta de pneus (km)">
+            <input type="number" min="0" className="inp mono" value={r.alertaProximidadeKm || 0} onChange={(e) => setCompany({ ...company, regrasPneus: { ...r, alertaProximidadeKm: Number(e.target.value) || 0 } })} />
+          </Field>
           {liveMode && <Btn v="primary" onClick={handleSaveCompany} loadingLabel="Salvando…">Salvar empresa e limites</Btn>}
         </div>
       </div>
+
+      <section id="config-centros" className="card overflow-hidden ef-rise ef-scroll-anchor" style={{ animationDelay: '110ms' }}>
+        <SectionHead
+          title="Centros de Custo"
+          sub="Classifique os veículos por operação e configure limites próprios de pneus e manutenção preventiva."
+        />
+        <form onSubmit={saveCentro} className="p-5 space-y-4" style={{ borderBottom: '1px solid var(--line)' }}>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div><b className="ef-t14">{editingCentroId ? 'Editar Centro de Custo' : 'Novo Centro de Custo'}</b><p className="ef-t12" style={{ color: 'var(--mute)' }}>Os limites abaixo serão aplicados aos veículos vinculados a este centro.</p></div>
+            {editingCentroId && <Btn type="button" sm onClick={resetCentroForm}>Novo centro</Btn>}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Nome do Centro de Custo"><input required className="inp" placeholder="Ex.: Transferência, Distribuição, Operação regional" value={centroForm.nome} onChange={(e) => setCentroForm({ ...centroForm, nome: e.target.value })} /></Field>
+            <Field label="Descrição (opcional)"><input className="inp" placeholder="Descrição da operação" value={centroForm.descricao} onChange={(e) => setCentroForm({ ...centroForm, descricao: e.target.value })} /></Field>
+          </div>
+          <div>
+            <div className="ef-t12 font-semibold mb-2" style={{ color: 'var(--ink2)' }}>Limites gerais de pneus</div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <Field label="Estocar (km)"><input type="number" min="0" className="inp mono" value={centroForm.kmEstocar} onChange={(e) => setCentroForm({ ...centroForm, kmEstocar: e.target.value })} /></Field>
+              <Field label="Recapar (km)"><input type="number" min="0" className="inp mono" value={centroForm.kmRecapar} onChange={(e) => setCentroForm({ ...centroForm, kmRecapar: e.target.value })} /></Field>
+              <Field label="Sucatear (km)"><input type="number" min="0" className="inp mono" value={centroForm.kmSucatear} onChange={(e) => setCentroForm({ ...centroForm, kmSucatear: e.target.value })} /></Field>
+              <Field label="Alertar antes (km)"><input type="number" min="0" className="inp mono" value={centroForm.alertaPneusKm} onChange={(e) => setCentroForm({ ...centroForm, alertaPneusKm: e.target.value })} /></Field>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Antecedência de alerta de manutenção (km)"><input type="number" min="0" className="inp mono" value={centroForm.alertaPreventivaKm} onChange={(e) => setCentroForm({ ...centroForm, alertaPreventivaKm: e.target.value })} /></Field>
+          </div>
+          <div className="flex justify-end"><Btn type="submit" v="primary" icon={editingCentroId ? CheckCircle2 : Plus}>{editingCentroId ? 'Salvar Centro de Custo' : 'Cadastrar Centro de Custo'}</Btn></div>
+        </form>
+
+        <div className="p-5 space-y-3">
+          {(company.centrosCusto || []).length === 0 ? (
+            <Empty icon={Building2} title="Nenhum Centro de Custo cadastrado" text="Cadastre centros para separar os veículos e acompanhar faturamento, despesas e limites operacionais por classificação." />
+          ) : (company.centrosCusto || []).map((centro) => (
+            <article key={centro.id} className="rounded-xl p-4 space-y-4" style={{ border: '1px solid var(--line)', background: 'var(--card2)' }}>
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'var(--blue-soft)', color: 'var(--blue-ink)' }}><Building2 size={19} /></div>
+                  <div className="min-w-0"><div className="flex items-center gap-2 flex-wrap"><b>{centro.nome}</b><Chip tone={centro.ativo ? 'teal' : 'gray'}>{centro.ativo ? 'Ativo' : 'Inativo'}</Chip></div><p className="ef-t12 mt-1" style={{ color: 'var(--mute)' }}>{centro.descricao || 'Sem descrição'} · {(centro.regrasModelos || []).length} regra(s) de pneus · {(centro.regrasManutencao || []).length} preventiva(s)</p></div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Btn sm icon={Pencil} onClick={() => editCentro(centro)}>{editingCentroId === centro.id ? 'Em edição' : 'Editar'}</Btn>
+                  <Btn sm onClick={() => updateCentro(centro.id, (value) => ({ ...value, ativo: !value.ativo }), centro.ativo ? 'Centro de Custo desativado.' : 'Centro de Custo ativado.')}>{centro.ativo ? 'Desativar' : 'Ativar'}</Btn>
+                </div>
+              </div>
+              {editingCentroId === centro.id && (
+                <div className="space-y-4 pt-3" style={{ borderTop: '1px solid var(--line)' }}>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div className="rounded-lg p-3 space-y-3" style={{ background: 'var(--card)', border: '1px solid var(--line)' }}>
+                      <div><b className="ef-t13">Regras de pneus por modelo</b><p className="ef-t12" style={{ color: 'var(--mute)' }}>Defina a vida útil e os ciclos de recapagem por marca e medida.</p></div>
+                      <form onSubmit={addCentroTireRule} className="space-y-2">
+                        <Field label="Marca / modelo"><input required className="inp" value={centroTireRule.marca} onChange={(e) => setCentroTireRule({ ...centroTireRule, marca: e.target.value })} placeholder="Ex.: Michelin X Multi Z" /></Field>
+                        <Field label="Medida"><input className="inp mono" value={centroTireRule.medida} onChange={(e) => setCentroTireRule({ ...centroTireRule, medida: e.target.value })} placeholder="295/80 R22.5" /></Field>
+                        <div className="grid grid-cols-2 gap-2">
+                          <Field label="1º ciclo (km)"><input type="number" min="0" className="inp mono" value={centroTireRule.km1} onChange={(e) => setCentroTireRule({ ...centroTireRule, km1: e.target.value })} /></Field>
+                          <Field label="2º ciclo (km)"><input type="number" min="0" className="inp mono" value={centroTireRule.km2} onChange={(e) => setCentroTireRule({ ...centroTireRule, km2: e.target.value })} /></Field>
+                          <Field label="3º ciclo (km)"><input type="number" min="0" className="inp mono" value={centroTireRule.km3} onChange={(e) => setCentroTireRule({ ...centroTireRule, km3: e.target.value })} /></Field>
+                          <Field label="Sucata (km)"><input type="number" min="0" className="inp mono" value={centroTireRule.kmSucata} onChange={(e) => setCentroTireRule({ ...centroTireRule, kmSucata: e.target.value })} /></Field>
+                        </div>
+                        <div className="flex justify-end"><Btn sm type="submit" v="primary" icon={Plus}>Adicionar regra</Btn></div>
+                      </form>
+                      {(centro.regrasModelos || []).length > 0 && <div className="space-y-1">{centro.regrasModelos.map((rule) => <div key={rule.id} className="flex items-center justify-between gap-2 text-sm py-1" style={{ borderTop: '1px solid var(--line2)' }}><span className="min-w-0"><b>{rule.marca}</b> <small style={{ color: 'var(--mute)' }}>{rule.medida || 'Todas as medidas'}</small></span><button type="button" className="icon-btn" aria-label={`Remover regra ${rule.marca}`} onClick={() => updateCentro(centro.id, (value) => ({ ...value, regrasModelos: value.regrasModelos.filter((item) => item.id !== rule.id) }), 'Regra de pneu removida.')}><Trash2 size={15}/></button></div>)}</div>}
+                    </div>
+                    <div className="rounded-lg p-3 space-y-3" style={{ background: 'var(--card)', border: '1px solid var(--line)' }}>
+                      <div><b className="ef-t13">Manutenções preventivas</b><p className="ef-t12" style={{ color: 'var(--mute)' }}>Configure em quantos KM cada serviço deve ser realizado nos veículos deste centro.</p></div>
+                      <form onSubmit={addCentroMaintRule} className="space-y-2">
+                        <Field label="Modelo (opcional)"><input className="inp" value={centroMaintRule.modelo} onChange={(e) => setCentroMaintRule({ ...centroMaintRule, modelo: e.target.value })} placeholder="Todos os modelos" /></Field>
+                        <Field label="Categoria"><select required className="inp" value={centroMaintRule.categoria} onChange={(e) => setCentroMaintRule({ ...centroMaintRule, categoria: e.target.value })}><option value="">Selecione</option>{CATEGORIAS_MANUTENCAO.map((categoria) => <option key={categoria} value={categoria}>{categoria}</option>)}</select></Field>
+                        <div className="grid grid-cols-2 gap-2"><Field label="Peça / serviço"><input required className="inp" value={centroMaintRule.peca} onChange={(e) => setCentroMaintRule({ ...centroMaintRule, peca: e.target.value })} placeholder="Óleo do motor" /></Field><Field label="Intervalo (km)"><input required type="number" min="1" className="inp mono" value={centroMaintRule.km} onChange={(e) => setCentroMaintRule({ ...centroMaintRule, km: e.target.value })} /></Field></div>
+                        <div className="flex justify-end"><Btn sm type="submit" v="primary" icon={Plus}>Adicionar preventiva</Btn></div>
+                      </form>
+                      {(centro.regrasManutencao || []).length > 0 && <div className="space-y-1">{centro.regrasManutencao.map((rule) => <div key={rule.id} className="flex items-center justify-between gap-2 text-sm py-1" style={{ borderTop: '1px solid var(--line2)' }}><span className="min-w-0"><b>{rule.peca}</b> <small style={{ color: 'var(--mute)' }}>{rule.categoria} · {formatNumber(rule.km)} km</small></span><button type="button" className="icon-btn" aria-label={`Remover preventiva ${rule.peca}`} onClick={() => updateCentro(centro.id, (value) => ({ ...value, regrasManutencao: value.regrasManutencao.filter((item) => item.id !== rule.id) }), 'Regra preventiva removida.')}><Trash2 size={15}/></button></div>)}</div>}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </article>
+          ))}
+        </div>
+      </section>
 
       <div id="config-pneus" className="card ef-rise ef-scroll-anchor" style={{ animationDelay: '140ms' }}>
         <SectionHead

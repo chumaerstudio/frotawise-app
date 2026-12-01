@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Truck,
@@ -21,6 +21,7 @@ import { formatCurrency, formatDec, formatNumber } from '@/services/api';
 import { Btn, Chip, Empty, Kpi, Plate, SectionHead } from '@/components/ui';
 import { getClassificacaoTone } from '@/services/statusTones';
 import { buildPayables, formatDateShort, localToday } from '@/services/financeiroLocal';
+import { totalItensViagem } from '@/services/viagensService';
 import {
   ExpensesByVehicleBarChart,
   MaintenanceByCategoryBarChart,
@@ -29,6 +30,7 @@ import {
 
 export default function DashboardPage() {
   const router = useRouter();
+  const [centroCustoFiltro, setCentroCustoFiltro] = useState('todos');
   const {
     company,
     theme,
@@ -60,19 +62,69 @@ export default function DashboardPage() {
 
   const today = localToday();
   const thisMonth = today.slice(0, 7);
-  const pendingBills = useMemo(() => buildPayables({ fuelings, maintenances, fines, tires, vehicles, pagamentos, contas, custosFixos }), [fuelings, maintenances, fines, tires, vehicles, pagamentos, contas, custosFixos]);
+  const vehicleIdsDoCentro = useMemo(() => new Set(
+    vehicles.filter((v) => centroCustoFiltro === 'todos' || v.centroCustoId === centroCustoFiltro).map((v) => v.id)
+  ), [vehicles, centroCustoFiltro]);
+  const dashboardVehicles = useMemo(() => vehicles.filter((v) => vehicleIdsDoCentro.has(v.id)), [vehicles, vehicleIdsDoCentro]);
+  const dashboardMaintenances = useMemo(() => maintenances.filter((m) => vehicleIdsDoCentro.has(m.veiculoId)), [maintenances, vehicleIdsDoCentro]);
+  const dashboardFines = useMemo(() => fines.filter((f) => vehicleIdsDoCentro.has(f.veiculoId)), [fines, vehicleIdsDoCentro]);
+  const dashboardFuelings = useMemo(() => fuelings.filter((f) => vehicleIdsDoCentro.has(f.veiculoId)), [fuelings, vehicleIdsDoCentro]);
+  const dashboardTrips = useMemo(() => trips.filter((trip) => vehicleIdsDoCentro.has(trip.veiculoId)), [trips, vehicleIdsDoCentro]);
+  const dashboardTires = useMemo(() => centroCustoFiltro === 'todos' ? tires : tires.filter((t) => vehicleIdsDoCentro.has(t.veiculoAtualId)), [tires, vehicleIdsDoCentro, centroCustoFiltro]);
+  const dashboardTireAlerts = useMemo(() => tireAlerts.filter((alert) => centroCustoFiltro === 'todos' || vehicleIdsDoCentro.has(alert.tire.veiculoAtualId)), [tireAlerts, vehicleIdsDoCentro, centroCustoFiltro]);
+  const dashboardPreventiveList = useMemo(() => preventiveList.filter((alert) => vehicleIdsDoCentro.has(alert.v.id)), [preventiveList, vehicleIdsDoCentro]);
+  const dashboardPreventiveAlerts = useMemo(() => preventiveAlerts.filter((alert) => vehicleIdsDoCentro.has(alert.v.id)), [preventiveAlerts, vehicleIdsDoCentro]);
+  const dashboardCustosFixos = useMemo(() => custosFixos.filter((item) => vehicleIdsDoCentro.has(item.veiculoId)), [custosFixos, vehicleIdsDoCentro]);
+  const dashboardContas = useMemo(() => contas.filter((item) => centroCustoFiltro === 'todos' || (Boolean(item.veiculoId) && vehicleIdsDoCentro.has(item.veiculoId))), [contas, vehicleIdsDoCentro, centroCustoFiltro]);
+  const dashboardStockTires = useMemo(() => centroCustoFiltro === 'todos' ? totalStockTires : dashboardTires.filter((t) => !t.veiculoAtualId && t.classificacao !== 'Sucatear'), [centroCustoFiltro, totalStockTires, dashboardTires]);
+  const dashboardMaintByCategory = useMemo(() => {
+    const values = new Map<string, { categoria: string; valor: number; qtd: number }>();
+    dashboardMaintenances.forEach((m) => {
+      const categoria = m.categoria || 'Sem categoria';
+      const current = values.get(categoria) || { categoria, valor: 0, qtd: 0 };
+      current.valor += Number(m.valor) || 0;
+      current.qtd += 1;
+      values.set(categoria, current);
+    });
+    return [...values.values()];
+  }, [dashboardMaintenances]);
+  const dashboardExpensesByVehicleData = useMemo(() => dashboardVehicles.map((v) => ({
+    placa: v.placa,
+    Manutencao: dashboardMaintenances.filter((m) => m.veiculoId === v.id).reduce((sum, m) => sum + (Number(m.valor) || 0), 0),
+    Multas: dashboardFines.filter((f) => f.veiculoId === v.id).reduce((sum, f) => sum + (Number(f.valor) || 0), 0),
+  })), [dashboardVehicles, dashboardMaintenances, dashboardFines]);
+  const dashboardFuelStats = useMemo(() => {
+    const rows = fuelStats.porVeiculo.filter((row) => vehicleIdsDoCentro.has(row.v.id));
+    const dist = rows.reduce((sum, row) => sum + row.dist, 0);
+    const litros = rows.reduce((sum, row) => sum + row.litros, 0);
+    return { porVeiculo: rows, frota: litros > 0 ? dist / litros : null };
+  }, [fuelStats, vehicleIdsDoCentro]);
+  const dashboardTotalMaintenanceCost = dashboardMaintenances.reduce((sum, item) => sum + (Number(item.valor) || 0), 0);
+  const pendingBills = useMemo(() => buildPayables({ fuelings: dashboardFuelings, maintenances: dashboardMaintenances, fines: dashboardFines, tires: dashboardTires, vehicles: dashboardVehicles, pagamentos, contas: dashboardContas, custosFixos: dashboardCustosFixos }), [dashboardFuelings, dashboardMaintenances, dashboardFines, dashboardTires, dashboardVehicles, pagamentos, dashboardContas, dashboardCustosFixos]);
   const overdueBills = pendingBills.filter(item => !item.pagoEm && item.vencimento && item.vencimento < today);
-  const runningTrips = useMemo(() => trips.filter(trip => trip.kmFinal === null).sort((a, b) => b.data.localeCompare(a.data)), [trips]);
-  const monthOperatingCost = maintenances.filter(m => m.data.startsWith(thisMonth)).reduce((s, m) => s + (Number(m.valor) || 0), 0)
-    + fines.filter(f => f.data.startsWith(thisMonth)).reduce((s, f) => s + (Number(f.valor) || 0), 0)
-    + fuelings.filter(f => f.data.startsWith(thisMonth)).reduce((s, f) => s + (Number(f.valorTotal) || 0), 0);
+  const runningTrips = useMemo(() => dashboardTrips.filter(trip => trip.kmFinal === null).sort((a, b) => b.data.localeCompare(a.data)), [dashboardTrips]);
+  const monthOperatingCost = dashboardMaintenances.filter(m => m.data.startsWith(thisMonth)).reduce((s, m) => s + (Number(m.valor) || 0), 0)
+    + dashboardFines.filter(f => f.data.startsWith(thisMonth)).reduce((s, f) => s + (Number(f.valor) || 0), 0)
+    + dashboardFuelings.filter(f => f.data.startsWith(thisMonth)).reduce((s, f) => s + (Number(f.valorTotal) || 0), 0)
+    + dashboardTrips.reduce((sum, trip) => sum + trip.despesas.filter((expense) => expense.origem === 'manual' && expense.data.startsWith(thisMonth)).reduce((sub, expense) => sub + (Number(expense.valor) || 0), 0), 0)
+    + dashboardCustosFixos.filter((cost) => cost.ativo && cost.inicio <= thisMonth && (!cost.fim || cost.fim >= thisMonth)).reduce((sum, cost) => sum + (Number(cost.valorMensal) || 0), 0);
+  const centroCustoResumo = (company.centrosCusto || []).map((centro) => {
+    const ids = new Set(vehicles.filter((vehicle) => vehicle.centroCustoId === centro.id).map((vehicle) => vehicle.id));
+    const revenue = trips.filter((trip) => ids.has(trip.veiculoId) && trip.data.startsWith(thisMonth)).reduce((sum, trip) => sum + totalItensViagem(trip), 0);
+    const expenses = maintenances.filter((item) => ids.has(item.veiculoId) && item.data.startsWith(thisMonth)).reduce((sum, item) => sum + (Number(item.valor) || 0), 0)
+      + fines.filter((item) => ids.has(item.veiculoId) && item.data.startsWith(thisMonth)).reduce((sum, item) => sum + (Number(item.valor) || 0), 0)
+      + fuelings.filter((item) => ids.has(item.veiculoId) && item.data.startsWith(thisMonth)).reduce((sum, item) => sum + (Number(item.valorTotal) || 0), 0)
+      + trips.filter((trip) => ids.has(trip.veiculoId)).reduce((sum, trip) => sum + trip.despesas.filter((expense) => expense.origem === 'manual' && expense.data.startsWith(thisMonth)).reduce((sub, expense) => sub + (Number(expense.valor) || 0), 0), 0)
+      + custosFixos.filter((cost) => ids.has(cost.veiculoId) && cost.ativo && cost.inicio <= thisMonth && (!cost.fim || cost.fim >= thisMonth)).reduce((sum, cost) => sum + (Number(cost.valorMensal) || 0), 0);
+    return { id: centro.id, nome: centro.nome, quantidade: ids.size, faturamento: revenue, despesas: expenses, resultado: revenue - expenses, ativo: centro.ativo };
+  }).filter((centro) => centro.ativo || centro.quantidade > 0);
   const priorities = [
-    ...preventiveAlerts.map(al => ({ key: `pm-${al.v.id}-${al.r.id}`, severity: al.status === 'vencida' ? 'critical' : 'warning', title: `${al.r.peca} · ${al.v.placa}`, detail: al.status === 'vencida' ? `Preventiva vencida há ${formatNumber(Math.abs(al.restante || 0))} km` : `Manutenção próxima · faltam ${formatNumber(al.restante || 0)} km`, group: 0, onClick: () => {
+    ...dashboardPreventiveAlerts.map(al => ({ key: `pm-${al.v.id}-${al.r.id}`, severity: al.status === 'vencida' ? 'critical' : 'warning', title: `${al.r.peca} · ${al.v.placa}`, detail: al.status === 'vencida' ? `Preventiva vencida há ${formatNumber(Math.abs(al.restante || 0))} km` : `Manutenção próxima · faltam ${formatNumber(al.restante || 0)} km`, group: 0, onClick: () => {
       setMaintenancePrefill({ veiculoId: al.v.id, categoria: al.r.categoria, peca: al.r.peca, tipo: 'Preventiva' });
       setShowMaintenanceModal(true);
       router.push('/custos-multas?aba=maintenances');
     } })),
-    ...tireAlerts.map(al => ({ key: `pt-${al.tire.id}-${al.tipo}`, severity: al.tipo.toLowerCase() === 'sucatear' ? 'critical' : 'warning', title: `Pneu #${al.tire.fogo} · ${al.tipo}`, detail: `${al.localLabel} · ${al.motivo}`, group: 1, onClick: () => {
+    ...dashboardTireAlerts.map(al => ({ key: `pt-${al.tire.id}-${al.tipo}`, severity: al.tipo.toLowerCase() === 'sucatear' ? 'critical' : 'warning', title: `Pneu #${al.tire.fogo} · ${al.tipo}`, detail: `${al.localLabel} · ${al.motivo}`, group: 1, onClick: () => {
       setSelectedTireForActionId(al.tire.id);
       if (al.tire.veiculoAtualId) setSelectedChassisVehicleId(al.tire.veiculoAtualId);
       const tipo = al.tipo.toLowerCase();
@@ -86,15 +138,22 @@ export default function DashboardPage() {
     ...overdueBills.map(item => ({ key: `pf-${item.key}`, severity: 'critical', title: `${item.descricao} · ${formatCurrency(item.valor)}`, detail: `Pagamento vencido em ${formatDateShort(item.vencimento)}`, group: 2, onClick: () => router.push(`/financeiro?pagamento=${encodeURIComponent(item.key)}`) })),
   ].sort((a, b) => (a.severity === 'critical' ? 0 : 1) - (b.severity === 'critical' ? 0 : 1) || a.group - b.group);
   const recentEvents = [
-    ...maintenances.map(m => ({ id: `m-${m.id}`, date: m.data, title: `Manutenção · ${vehicles.find(v => v.id === m.veiculoId)?.placa || 'Veículo'}`, detail: m.descricao, href: '/custos-multas?aba=maintenances', icon: Wrench })),
-    ...fuelings.map(f => ({ id: `a-${f.id}`, date: f.data, title: `Abastecimento · ${vehicles.find(v => v.id === f.veiculoId)?.placa || 'Veículo'}`, detail: `${formatCurrency(f.valorTotal)} · ${f.litros} L`, href: '/abastecimento', icon: Fuel })),
-    ...fines.map(f => ({ id: `f-${f.id}`, date: f.data, title: `Multa · ${vehicles.find(v => v.id === f.veiculoId)?.placa || 'Veículo'}`, detail: f.motivo, href: '/custos-multas?aba=fines', icon: ShieldAlert })),
+    ...dashboardMaintenances.map(m => ({ id: `m-${m.id}`, date: m.data, title: `Manutenção · ${dashboardVehicles.find(v => v.id === m.veiculoId)?.placa || 'Veículo'}`, detail: m.descricao, href: '/custos-multas?aba=maintenances', icon: Wrench })),
+    ...dashboardFuelings.map(f => ({ id: `a-${f.id}`, date: f.data, title: `Abastecimento · ${dashboardVehicles.find(v => v.id === f.veiculoId)?.placa || 'Veículo'}`, detail: `${formatCurrency(f.valorTotal)} · ${f.litros} L`, href: '/abastecimento', icon: Fuel })),
+    ...dashboardFines.map(f => ({ id: `f-${f.id}`, date: f.data, title: `Multa · ${dashboardVehicles.find(v => v.id === f.veiculoId)?.placa || 'Veículo'}`, detail: f.motivo, href: '/custos-multas?aba=fines', icon: ShieldAlert })),
   ].filter(item => item.date).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
 
   return (
     <div className="space-y-5">
       <div className="ef-dashboard-intro">
         <div><span className="ef-overline">CENTRAL DE OPERAÇÃO</span><h2>O que precisa da sua atenção?</h2><p>Prioridades e resultados da frota, em um só lugar.</p></div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="ef-t12_5 font-semibold" htmlFor="dashboard-centro-custo" style={{ color: 'var(--ink2)' }}>Centro de Custo</label>
+          <select id="dashboard-centro-custo" className="inp" style={{ minWidth: 210, maxWidth: 300 }} value={centroCustoFiltro} onChange={(e) => setCentroCustoFiltro(e.target.value)}>
+            <option value="todos">Todos os centros</option>
+            {(company.centrosCusto || []).filter((centro) => centro.ativo).map((centro) => <option key={centro.id} value={centro.id}>{centro.nome}</option>)}
+          </select>
+        </div>
         <span className="ef-dashboard-today"><Clock3 size={15}/> {new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long' }).format(new Date(`${today}T12:00:00`))}</span>
       </div>
       <section className="card ef-priority-card" aria-labelledby="priority-title">
@@ -109,7 +168,7 @@ export default function DashboardPage() {
           </div>
           <div className="ef-running-list">
             {runningTrips.slice(0, 4).map(trip => <div className="ef-running-row" key={trip.id}>
-              <div className="ef-running-identity"><b>Viagem nº {trip.numero}</b><span>{vehicles.find(v => v.id === trip.veiculoId)?.placa || 'Veículo não encontrado'} · {formatDateShort(trip.data)}</span></div>
+              <div className="ef-running-identity"><b>Viagem nº {trip.numero}</b><span>{dashboardVehicles.find(v => v.id === trip.veiculoId)?.placa || 'Veículo não encontrado'} · {formatDateShort(trip.data)}</span></div>
               <p>{trip.origem || 'Origem'} → {trip.destino || 'Destino'}</p>
               <span className="mono ef-running-km">Saída: {formatNumber(trip.kmInicial)} km</span>
               <Btn sm v="primary" icon={CheckCircle2} onClick={() => router.push(`/viagens?concluir=${encodeURIComponent(trip.id)}`)}>Concluir viagem</Btn>
@@ -121,16 +180,16 @@ export default function DashboardPage() {
       <div className="ef-g-kpi">
         <Kpi
           label="Veículos operando"
-          value={vehicles.filter(v => v.status === 'Operando').length}
+          value={dashboardVehicles.filter(v => v.status === 'Operando').length}
           suffix="veículos"
           icon={Truck}
           tone={{ bg: 'var(--soft)', fg: 'var(--ink)' }}
-          sub={`De ${vehicles.length} veículos cadastrados`}
+          sub={`De ${dashboardVehicles.length} veículos cadastrados`}
           delay={0}
         />
         <Kpi
           label="Pendências operacionais"
-          value={tireAlerts.length + preventiveAlerts.length}
+          value={dashboardTireAlerts.length + dashboardPreventiveAlerts.length}
           suffix="avisos"
           icon={AlertTriangle}
           tone={{ bg: 'var(--amber-soft)', fg: 'var(--amber-ink)' }}
@@ -143,7 +202,7 @@ export default function DashboardPage() {
           fmt={formatCurrency}
           icon={DollarSign}
           tone={{ bg: 'var(--blue-soft)', fg: 'var(--blue-ink)' }}
-          sub="Abastecimento, manutenção e multas"
+          sub="Abastecimentos, manutenção, multas, viagens e custos fixos"
           delay={140}
         />
         <Kpi
@@ -166,6 +225,22 @@ export default function DashboardPage() {
         />
       </div>
 
+      {(company.centrosCusto || []).length > 0 && (
+        <section className="card overflow-hidden ef-rise" aria-labelledby="centro-resumo-title">
+          <SectionHead title="Faturamento e despesas por Centro de Custo" sub={`Consolidado do mês atual · ${new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(new Date(`${today}T12:00:00`))}`} />
+          <div className="overflow-x-auto">
+            <table className="tbl">
+              <thead><tr><th>Centro de Custo</th><th className="ef-tr">Veículos</th><th className="ef-tr">Faturamento</th><th className="ef-tr">Despesas</th><th className="ef-tr">Resultado</th></tr></thead>
+              <tbody>
+                {centroCustoResumo.filter((row) => centroCustoFiltro === 'todos' || row.id === centroCustoFiltro).map((row) => <tr key={row.id}><td className="font-semibold">{row.nome}{!row.ativo && <span className="ef-t11 ml-2" style={{ color: 'var(--mute)' }}>Inativo</span>}</td><td className="mono text-right">{row.quantidade}</td><td className="mono text-right">{formatCurrency(row.faturamento)}</td><td className="mono text-right">{formatCurrency(row.despesas)}</td><td className="mono text-right font-bold" style={{ color: row.resultado >= 0 ? 'var(--teal-ink)' : 'var(--red-ink)' }}>{formatCurrency(row.resultado)}</td></tr>)}
+                {centroCustoResumo.filter((row) => centroCustoFiltro === 'todos' || row.id === centroCustoFiltro).length === 0 && <tr><td colSpan={5} className="text-center" style={{ color: 'var(--mute)' }}>Nenhum veículo vinculado a este Centro de Custo.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <p className="px-5 pb-4 ef-t12" style={{ color: 'var(--mute)' }}>Faturamento considera os itens lançados nas viagens. Despesas incluem abastecimentos, manutenções, multas, despesas manuais das viagens e custos fixos ativos.</p>
+        </section>
+      )}
+
       <div className="card overflow-hidden ef-rise" style={{ animationDelay: '240ms' }}>
         <SectionHead
           title="Ordens de ação programadas"
@@ -175,7 +250,7 @@ export default function DashboardPage() {
             Configurar regras
           </Btn>
         </SectionHead>
-        {tireAlerts.length === 0 ? (
+        {dashboardTireAlerts.length === 0 ? (
           <Empty
             icon={ShieldAlert}
             title="Nenhum alerta pendente"
@@ -195,7 +270,7 @@ export default function DashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {tireAlerts.map((al, i) => (
+                {dashboardTireAlerts.map((al, i) => (
                   <tr key={i}>
                     <td>
                       <Chip tone={getClassificacaoTone(al.tipo)}>
@@ -275,15 +350,15 @@ export default function DashboardPage() {
           <div className="ef-g-kpi p-5">
             {(
               [
-                ['Lançamentos', formatNumber(maintenances.length)],
-                ['Gasto total', formatCurrency(totalMaintenanceCost)],
+                ['Lançamentos', formatNumber(dashboardMaintenances.length)],
+                ['Gasto total', formatCurrency(dashboardTotalMaintenanceCost)],
                 [
                   'Preventivas',
-                  formatNumber(maintenances.filter((m) => m.tipo === 'Preventiva').length),
+                  formatNumber(dashboardMaintenances.filter((m) => m.tipo === 'Preventiva').length),
                 ],
                 [
                   'Corretivas',
-                  formatNumber(maintenances.filter((m) => m.tipo === 'Corretiva').length),
+                  formatNumber(dashboardMaintenances.filter((m) => m.tipo === 'Corretiva').length),
                 ],
               ] as const
             ).map(([l, val]) => (
@@ -300,7 +375,7 @@ export default function DashboardPage() {
             ))}
           </div>
           <div className="px-5 ef-t13 font-semibold">Gasto por categoria de manutenção</div>
-          <MaintenanceByCategoryBarChart data={maintByCategory} theme={theme} />
+          <MaintenanceByCategoryBarChart data={dashboardMaintByCategory} theme={theme} />
         </div>
 
         <div className="card ef-rise" style={{ animationDelay: '60ms' }}>
@@ -312,7 +387,7 @@ export default function DashboardPage() {
               Abastecimento
             </Btn>
           </SectionHead>
-          {fuelStats.frota === null ? (
+          {dashboardFuelStats.frota === null ? (
             <Empty
               icon={Fuel}
               title="Sem média ainda"
@@ -322,15 +397,15 @@ export default function DashboardPage() {
             <div className="p-5">
               <div className="flex items-end gap-2">
                 <span className="disp ef-t40 font-semibold leading-none">
-                  {formatDec(fuelStats.frota)}
+                  {formatDec(dashboardFuelStats.frota)}
                 </span>
                 <span className="ef-t13 pb-1" style={{ color: 'var(--mute)' }}>
                   km/l · média da frota
                 </span>
               </div>
               <div className="mt-4 space-y-3">
-                {fuelStats.porVeiculo.map((x) => {
-                  const max = Math.max(...fuelStats.porVeiculo.map((y) => y.media));
+                {dashboardFuelStats.porVeiculo.map((x) => {
+                  const max = Math.max(...dashboardFuelStats.porVeiculo.map((y) => y.media));
                   return (
                     <div key={x.v.id}>
                       <div className="flex items-center justify-between">
@@ -362,8 +437,8 @@ export default function DashboardPage() {
         </div>
       </div>
       <div className="ef-g-dash">
-        <ExpensesByVehicleBarChart data={expensesByVehicleData} theme={theme} onOpenExpenses={() => router.push('/custos-multas?aba=maintenances')} />
-        <TiresPortfolioDonutChart tires={tires} stockCount={totalStockTires.length} theme={theme} />
+        <ExpensesByVehicleBarChart data={dashboardExpensesByVehicleData} theme={theme} onOpenExpenses={() => router.push('/custos-multas?aba=maintenances')} />
+        <TiresPortfolioDonutChart tires={dashboardTires} stockCount={dashboardStockTires.length} theme={theme} />
       </div>
       <section className="card overflow-hidden">
         <SectionHead title="Registros recentes" sub="Últimos lançamentos operacionais disponíveis, sem dados simulados." />
@@ -379,20 +454,20 @@ export default function DashboardPage() {
             Configurar limites
           </Btn>
         </SectionHead>
-        {(company.regrasManutencao || []).length === 0 ? (
+        {(centroCustoFiltro === 'todos' ? (company.regrasManutencao || []).length + (company.centrosCusto || []).reduce((sum, center) => sum + (center.regrasManutencao || []).length, 0) : ((company.centrosCusto || []).find((center) => center.id === centroCustoFiltro)?.regrasManutencao || []).length + (company.regrasManutencao || []).length) === 0 ? (
           <Empty
             icon={Wrench}
             title="Nenhum limite configurado"
             text="Em Configurações e malha, defina o KM da preventiva por categoria e peça."
           />
-        ) : preventiveAlerts.length === 0 ? (
+        ) : dashboardPreventiveAlerts.length === 0 ? (
           <Empty
             icon={CheckCircle2}
             title="Nenhum aviso de preventiva"
             text={`Todas as peças com histórico estão em dia${
-              preventiveList.filter((x) => x.status === 'sem').length
+              dashboardPreventiveList.filter((x) => x.status === 'sem').length
                 ? ` (${
-                    preventiveList.filter((x) => x.status === 'sem').length
+                    dashboardPreventiveList.filter((x) => x.status === 'sem').length
                   } combinações veículo/peça ainda sem registro de manutenção)`
                 : ''
             }.`}
@@ -413,7 +488,7 @@ export default function DashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {preventiveAlerts.map((al) => (
+                {dashboardPreventiveAlerts.map((al) => (
                   <tr key={al.v.id + al.r.id}>
                     <td>
                       <Chip tone={al.status === 'vencida' ? 'red' : 'amber'}>

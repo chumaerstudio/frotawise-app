@@ -4,7 +4,7 @@ Arquitetura Front-End corporativa de alta escalabilidade construída com **Next.
 
 ## Requisitos e instalação
 
-O projeto aceita Node.js `>=20.11.0 <25.0.0`, incluindo Node.js 24.x, e npm `>=10`. Na primeira instalação desta atualização, execute `npm install` para sincronizar o `package-lock.json` incluído no snapshot. Em instalações futuras, após salvar o lockfile sincronizado no projeto, `npm ci` pode ser usado para uma instalação limpa.
+O projeto aceita Node.js `>=20.11.0 <25.0.0`, incluindo Node.js 24.x, e npm `>=10`. Na primeira instalação desta atualização, execute `npm install` para sincronizar o `package-lock.json` incluído no snapshot. Em instalações futuras após salvar o lockfile sincronizado no projeto, `npm ci` pode ser usado para uma instalação limpa.
 
 ```powershell
 node -v

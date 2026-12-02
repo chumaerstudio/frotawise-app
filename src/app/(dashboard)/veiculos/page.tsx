@@ -11,7 +11,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 export default function VeiculosPage() {
   const router = useRouter();
-  const { usuario } = useAuth();
+  const { usuario, revalidarSessao } = useAuth();
   const {
     company,
     vehicles,
@@ -23,7 +23,10 @@ export default function VeiculosPage() {
     liveMode, runLiveMutation, pendingMutationCount,
   } = useEstoquePneus();
 
-  const userVehicleCount = usuario ? vehicles.filter(v => v.criadoPorId === usuario.id).length : 0;
+  const userVehicleCount = usuario ? Math.max(usuario.veiculosCadastrados ?? 0, vehicles.filter(v => v.criadoPorId === usuario.id).length) : 0;
+  const companyVehicleCount = liveMode && usuario?.veiculosEmpresa != null ? Math.max(usuario.veiculosEmpresa, vehicles.length) : vehicles.length;
+  const companyVehicleLimit = liveMode ? (usuario?.limiteVeiculosEmpresa ?? null) : null;
+  const companyLimitReached = companyVehicleLimit !== null && companyVehicleCount >= companyVehicleLimit;
   const canEdit = liveMode && usuario?.capabilities.canManageVehicles;
   const canDelete = liveMode && usuario?.papel === 'ADMIN';
   const [editing,setEditing] = useState<(typeof vehicles)[number] | null>(null);
@@ -43,7 +46,8 @@ export default function VeiculosPage() {
     const ok = await runLiveMutation('patch', `/veiculos/${editing.id}`, {
       placa: editing.placa, uf: editing.uf, modelo: editing.modelo,
       categoria: editing.categoria, eixos: editing.eixos, status: editing.status,
-      renavam: editing.renavam || '', chassi: editing.chassi || '',
+      renavam: editing.renavam?.trim() ? editing.renavam.trim() : null,
+      chassi: editing.chassi?.trim() ? editing.chassi.trim() : null,
       centroCustoId: editing.centroCustoId || null,
       // O hodômetro não é alterado em uma edição administrativa simples.
     }, 'Veículo atualizado.');
@@ -64,7 +68,7 @@ export default function VeiculosPage() {
             <option value="Operando">Operando</option><option value="Manutenção">Manutenção</option></select></Field>
           <Field label="Renavam"><input className="inp mono" inputMode="numeric" maxLength={11} value={editing.renavam || ''} onChange={e=>setEditing({...editing,renavam:e.target.value.replace(/\D/g,'').slice(0,11)})}/></Field>
           <Field label="Chassi / VIN"><input className="inp mono" maxLength={30} value={editing.chassi || ''} onChange={e=>setEditing({...editing,chassi:e.target.value.toUpperCase().trimStart()})}/></Field>
-          <Field label="Centro de Custo"><select className="inp" value={editing.centroCustoId || ''} onChange={e=>setEditing({...editing,centroCustoId:e.target.value || null})}><option value="">Sem classificação</option>{(company.centrosCusto || []).filter(centro=>centro.ativo).map(centro=><option key={centro.id} value={centro.id}>{centro.nome}</option>)}</select></Field>
+          <Field label="Centro de Custo"><select className="inp" value={editing.centroCustoId || ''} onChange={e=>setEditing({...editing,centroCustoId:e.target.value || null})}><option value="">Sem classificação</option>{(company.centrosCusto || []).filter(centro=>centro.ativo || centro.id === editing.centroCustoId).map(centro=><option key={centro.id} value={centro.id}>{centro.nome}{!centro.ativo ? ' (Inativo)' : ''}</option>)}</select></Field>
         </div>
         <p className="ef-field-help">O hodômetro é atualizado pelos lançamentos da operação, não por esta edição.</p>
         <div className="flex flex-wrap justify-end gap-2"><Btn type="button" disabled={pendingMutationCount > 0} onClick={()=>setEditing(null)}>Cancelar</Btn><Btn type="submit" v="primary" loading={pendingMutationCount > 0} loadingLabel="Salvando…">Salvar alterações</Btn></div>
@@ -72,6 +76,11 @@ export default function VeiculosPage() {
       <div className="card overflow-hidden">
       <SectionHead title="Frota de veículos" sub="Consulte um veículo pela placa para acessar sua ficha operacional.">
         <div className="flex flex-wrap items-center gap-2">
+          {companyVehicleLimit !== null && (
+            <Chip tone={companyLimitReached ? 'red' : 'teal'}>
+              Capacidade da empresa: {companyVehicleCount}/{companyVehicleLimit}
+            </Chip>
+          )}
           {usuario?.limiteVeiculos != null && (
             <Chip tone={userVehicleCount >= usuario.limiteVeiculos ? 'red' : 'blue'}>
               Cota do acesso: {userVehicleCount}/{usuario.limiteVeiculos}
@@ -80,6 +89,16 @@ export default function VeiculosPage() {
           <Chip tone="gray">{vehicles.length} equipamentos</Chip>
         </div>
       </SectionHead>
+      {companyLimitReached && (
+        <div
+          role="status"
+          className="mx-5 mt-3 mb-1 px-4 py-3 rounded-xl ef-t13"
+          style={{ background: 'var(--red-soft)', color: 'var(--red-ink)' }}
+        >
+          <strong>Capacidade de veículos da empresa atingida ({companyVehicleCount}/{companyVehicleLimit}).</strong>{' '}
+          Todos os veículos já cadastrados seguem normalmente disponíveis para operação. Para cadastrar novos equipamentos, entre em contato com a equipe FrotaWise para ampliar a capacidade do contrato.
+        </div>
+      )}
       <div className="ef-list-toolbar">
         <label className="ef-list-search"><Search size={16}/><span className="sr-only">Buscar veículos</span><input placeholder="Placa, modelo ou categoria…" value={query} onChange={e => { setQuery(e.target.value); resetPage(); }}/></label>
         <select aria-label="Filtrar por situação" className="inp ef-list-select" value={statusFilter} onChange={e => { setStatusFilter(e.target.value); resetPage(); }}><option value="todos">Todas as situações</option><option value="Operando">Operando</option><option value="Manutenção">Em manutenção</option></select>
@@ -168,7 +187,13 @@ export default function VeiculosPage() {
           description="A placa e o modelo ficam no histórico dos pneus. Pneus montados, viagens e lançamentos vinculados impedem a exclusão."
           confirmLabel="Excluir veículo"
           onCancel={() => setDeleting(null)}
-          onConfirm={() => runLiveMutation('delete', `/veiculos/${deleting.id}`, undefined, 'Veículo excluído.')}
+          onConfirm={async () => {
+            const ok = await runLiveMutation('delete', `/veiculos/${deleting.id}`, undefined, 'Veículo excluído.');
+            if (ok) {
+              setDeleting(null);
+              void revalidarSessao();
+            }
+          }}
         />
       )}
     </div>

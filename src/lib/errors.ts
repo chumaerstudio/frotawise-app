@@ -28,6 +28,7 @@ export class FrotaWiseApiError extends Error {
   public readonly code: string;
   public readonly detail: string;
   public readonly requestId?: string;
+  public readonly retryAfter?: number;
   public readonly fieldErrors?: Record<string, string[]>;
 
   constructor(params: {
@@ -37,6 +38,7 @@ export class FrotaWiseApiError extends Error {
     title: string;
     detail: string;
     requestId?: string;
+    retryAfter?: number;
     fieldErrors?: Record<string, string[]>;
   }) {
     super(params.detail || params.title);
@@ -46,6 +48,7 @@ export class FrotaWiseApiError extends Error {
     this.code = params.code;
     this.detail = params.detail;
     this.requestId = params.requestId;
+    this.retryAfter = params.retryAfter;
     this.fieldErrors = params.fieldErrors;
   }
 }
@@ -82,6 +85,15 @@ export function normalizeApiError(error: unknown): FrotaWiseApiError {
   const status = axiosErr?.response?.status ?? null;
   const data = axiosErr?.response?.data;
   const kind = mapStatusToErrorKind(status);
+  const rawRetry = (
+    axiosErr?.response?.headers as Record<string, unknown> | undefined
+  )?.['retry-after'];
+  const retryAfter =
+    typeof rawRetry === 'string' && /^\d+$/.test(rawRetry.trim())
+      ? Number(rawRetry.trim())
+      : typeof rawRetry === 'number' && Number.isFinite(rawRetry) && rawRetry > 0
+        ? Math.ceil(rawRetry)
+        : undefined;
 
   if (status === 409) {
     return new FrotaWiseApiError({
@@ -116,16 +128,38 @@ export function normalizeApiError(error: unknown): FrotaWiseApiError {
       data?.detail ??
       'A operação não pôde ser concluída pelo servidor. Verifique os dados e tente novamente.',
     requestId: data?.requestId,
+    retryAfter,
     fieldErrors: data?.fieldErrors,
   });
+}
+
+export function formatRetryAfterWait(seconds?: number | null): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) {
+    return 'Aguarde antes de tentar novamente.';
+  }
+  if (seconds >= 60) {
+    return `Aguarde cerca de ${Math.ceil(seconds / 60)} min para tentar novamente.`;
+  }
+  return `Aguarde ${Math.ceil(seconds)} s para tentar novamente.`;
 }
 
 /** Mensagens públicas: mantém validações úteis, sem mostrar infraestrutura ou respostas brutas. */
 export function friendlyError(error: unknown, fallback = 'Não foi possível concluir a operação. Tente novamente.'): string {
   const apiError = normalizeApiError(error);
   if (apiError.status === 401) return 'Sua sessão expirou. Entre novamente.';
-  if (apiError.status === 403 && !/^Limite de veículos (da empresa|deste acesso) excedido \(\d+\)\.$/.test(apiError.detail)) return 'Você não tem permissão para realizar esta ação.';
-  if (apiError.status === 429) return 'Muitas tentativas em pouco tempo. Aguarde e tente novamente.';
+  if (apiError.status === 403) {
+    if (
+      apiError.code === 'VEHICLE_COMPANY_LIMIT_REACHED' ||
+      apiError.code === 'VEHICLE_USER_LIMIT_REACHED' ||
+      /^Limite de veículos (da empresa|deste acesso) excedido \(\d+\)\./.test(apiError.detail)
+    ) {
+      return apiError.detail;
+    }
+    return 'Você não tem permissão para realizar esta ação.';
+  }
+  if (apiError.status === 429) {
+    return `Muitas tentativas em pouco tempo. ${formatRetryAfterWait(apiError.retryAfter)}`;
+  }
   if (apiError.status === null || apiError.status >= 500) return 'Serviço temporariamente indisponível. Verifique sua conexão e tente novamente.';
   const detail = apiError.detail;
   if (typeof detail !== 'string') return 'Verifique os campos informados e tente novamente.';

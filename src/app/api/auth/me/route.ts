@@ -1,10 +1,15 @@
 import { NextResponse } from 'next/server';
 import { mapUserFromBackend } from '@/lib/server/user';
+import {
+  buildSignedBffHeaders,
+  extractClientIp,
+  forwardDiagnosticHeaders,
+} from '@/lib/server/clientIp';
 import { cookies } from 'next/headers';
 import { getServerEnv } from '@/config/env';
 import { SESSION_COOKIE_NAME } from '@/lib/server/auth';
 
-export async function GET() {
+export async function GET(request: Request) {
   const env = getServerEnv();
   const cookieStore = cookies();
   const sessionToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
@@ -24,11 +29,18 @@ export async function GET() {
 
   if (env.appMode === 'API') {
     try {
-      const response = await fetch(env.backendApiUrl + '/auth/me', {
+      const targetUrl = env.backendApiUrl + '/auth/me';
+      const signedHeaders = buildSignedBffHeaders(
+        'GET',
+        targetUrl,
+        extractClientIp(request)
+      );
+      const response = await fetch(targetUrl, {
         method: 'GET',
         headers: {
           Authorization: 'Bearer ' + sessionToken,
           Accept: 'application/json',
+          ...signedHeaders,
         },
         cache: 'no-store',
         signal: AbortSignal.timeout(env.backendTimeoutMs),
@@ -45,7 +57,9 @@ export async function GET() {
         }));
         return NextResponse.json(errPayload, {
           status: response.status,
-          headers: { 'Cache-Control': 'no-store' },
+          headers: forwardDiagnosticHeaders(response.headers, {
+            'Cache-Control': 'no-store',
+          }),
         });
       }
 

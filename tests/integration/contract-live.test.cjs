@@ -79,9 +79,28 @@ test('Frontend API não usa snapshots locais nem IDs artificiais nas operações
 });
 test('BFF aceita endpoints de regras/usuários/bootstrap e bloqueia rotas arbitrárias',()=>{
  const s=src('src/app/api/[...path]/route.ts');
- for(const seg of ['bootstrap','preventivas','malha','usuarios','onboarding'])assert.ok(s.includes("'"+seg+"'"));
+ for(const seg of ['bootstrap','centros-custo','preventivas','malha','usuarios','onboarding'])assert.ok(s.includes("'"+seg+"'"));
  assert.match(s,/return ALLOWED_TOP_SEGMENTS\.has/);
  assert.match(s,/seg\.includes\('\\\\'\)/);
+});
+test('Contrato 3.12: Centros de Custo, RENAVAM/Chassi e consolidação existem no OpenAPI e sem IDs artificiais em liveMode', () => {
+  for (const [m, p] of [
+    ['get', '/centros-custo'],
+    ['post', '/centros-custo'],
+    ['patch', '/centros-custo/{item_id}'],
+    ['post', '/centros-custo/{centro_id}/regras-pneus'],
+    ['delete', '/centros-custo/{centro_id}/regras-pneus/{rule_id}'],
+    ['post', '/centros-custo/{centro_id}/regras-preventivas'],
+    ['delete', '/centros-custo/{centro_id}/regras-preventivas/{rule_id}'],
+    ['get', '/dashboard/centros-custo'],
+  ]) {
+    assert.ok(backend(m, p), `${m.toUpperCase()} /v1${p} não encontrado`);
+  }
+  const veicProps = spec.components.schemas.VeiculoIn.properties;
+  assert.ok(veicProps.renavam && veicProps.chassi && veicProps.centroCustoId);
+  const malhaPage = src('src/app/(dashboard)/malha-pneus/page.tsx');
+  assert.match(malhaPage, /\/centros-custo/);
+  assert.doesNotMatch(malhaPage, /put', '\/empresa\/config'[\s\S]{0,400}centrosCusto/);
 });
 test('Uploads e downloads são transmitidos sem converter binário em JSON',()=>{
  const s=src('src/app/api/[...path]/route.ts');

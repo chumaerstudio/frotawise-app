@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
 import { mapUserFromBackend } from '@/lib/server/user';
+import {
+  buildSignedBffHeaders,
+  extractClientIp,
+  forwardDiagnosticHeaders,
+} from '@/lib/server/clientIp';
 import { cookies } from 'next/headers';
 import { getServerEnv } from '@/config/env';
 import {
@@ -46,11 +51,18 @@ export async function POST(request: Request) {
 
   if (env.appMode === 'API') {
     try {
-      const backendResponse = await fetch(env.backendApiUrl + '/auth/login', {
+      const targetUrl = env.backendApiUrl + '/auth/login';
+      const signedHeaders = buildSignedBffHeaders(
+        'POST',
+        targetUrl,
+        extractClientIp(request)
+      );
+      const backendResponse = await fetch(targetUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json, application/problem+json',
+          ...signedHeaders,
         },
         body: JSON.stringify({ email, password }),
         cache: 'no-store',
@@ -64,25 +76,47 @@ export async function POST(request: Request) {
           detail:
             backendResponse.status === 401
               ? 'Credenciais inválidas.'
-              : backendResponse.status === 403
-                ? 'Acesso bloqueado por perfil ou restrição de rede corporativa.'
-                : 'Serviço de identidade temporariamente indisponível.',
+              : backendResponse.status === 429
+                ? 'Muitas tentativas. Aguarde antes de tentar novamente.'
+                : backendResponse.status === 403
+                  ? 'Acesso bloqueado por perfil ou restrição de rede corporativa.'
+                  : 'Serviço de identidade temporariamente indisponível.',
         }));
         return NextResponse.json(errorBody, {
           status: backendResponse.status,
-          headers: { 'Cache-Control': 'no-store' },
+          headers: forwardDiagnosticHeaders(backendResponse.headers, {
+            'Cache-Control': 'no-store',
+          }),
         });
       }
 
       const data = (await backendResponse.json()) as {
         accessToken: string;
-        usuario: {id: string; nome: string; email: string; role: string};
-        empresa: {id: string; nomeEmpresa: string};
+        usuario: {
+          id: string;
+          nome: string;
+          email: string;
+          role: string;
+          limiteVeiculos?: number | null;
+          veiculosCadastrados?: number;
+        };
+        empresa: {
+          id: string;
+          nomeEmpresa: string;
+          limiteVeiculosEmpresa?: number | null;
+          veiculosEmpresa?: number;
+        };
       };
       if (!data.accessToken || !data.usuario?.id || !data.empresa?.id) {
         return NextResponse.json({detail: 'Contrato de autenticação inválido'}, {status: 502});
       }
-      const user = mapUserFromBackend({ ...data.usuario, empresaId: data.empresa.id, nomeEmpresa: data.empresa.nomeEmpresa });
+      const user = mapUserFromBackend({
+        ...data.usuario,
+        empresaId: data.empresa.id,
+        nomeEmpresa: data.empresa.nomeEmpresa,
+        limiteVeiculosEmpresa: data.empresa.limiteVeiculosEmpresa ?? null,
+        veiculosEmpresa: data.empresa.veiculosEmpresa ?? 0,
+      });
 
       const csrfToken = generateCsrfToken();
       const cookieStore = cookies();

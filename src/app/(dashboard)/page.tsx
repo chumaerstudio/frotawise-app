@@ -48,6 +48,8 @@ export default function DashboardPage() {
     fuelStats,
     preventiveList,
     preventiveAlerts,
+    centrosCustoResumo,
+    liveMode,
     openTireOperationModal,
     setHistoryModalTire,
     setSelectedTireForActionId,
@@ -60,7 +62,13 @@ export default function DashboardPage() {
   const today = localToday();
   const thisMonth = today.slice(0, 7);
   const vehicleIdsDoCentro = useMemo(() => new Set(
-    vehicles.filter((v) => centroCustoFiltro === 'todos' || v.centroCustoId === centroCustoFiltro).map((v) => v.id)
+    vehicles.filter((v) =>
+      centroCustoFiltro === 'todos'
+        ? true
+        : centroCustoFiltro === 'sem_centro'
+          ? !v.centroCustoId
+          : v.centroCustoId === centroCustoFiltro
+    ).map((v) => v.id)
   ), [vehicles, centroCustoFiltro]);
   const dashboardVehicles = useMemo(() => vehicles.filter((v) => vehicleIdsDoCentro.has(v.id)), [vehicles, vehicleIdsDoCentro]);
   const dashboardMaintenances = useMemo(() => maintenances.filter((m) => vehicleIdsDoCentro.has(m.veiculoId)), [maintenances, vehicleIdsDoCentro]);
@@ -72,8 +80,15 @@ export default function DashboardPage() {
   const dashboardPreventiveList = useMemo(() => preventiveList.filter((alert) => vehicleIdsDoCentro.has(alert.v.id)), [preventiveList, vehicleIdsDoCentro]);
   const dashboardPreventiveAlerts = useMemo(() => preventiveAlerts.filter((alert) => vehicleIdsDoCentro.has(alert.v.id)), [preventiveAlerts, vehicleIdsDoCentro]);
   const dashboardCustosFixos = useMemo(() => custosFixos.filter((item) => vehicleIdsDoCentro.has(item.veiculoId)), [custosFixos, vehicleIdsDoCentro]);
-  const dashboardContas = useMemo(() => contas.filter((item) => centroCustoFiltro === 'todos' || (Boolean(item.veiculoId) && vehicleIdsDoCentro.has(item.veiculoId))), [contas, vehicleIdsDoCentro, centroCustoFiltro]);
-  const dashboardStockTires = useMemo(() => centroCustoFiltro === 'todos' ? totalStockTires : dashboardTires.filter((t) => !t.veiculoAtualId && t.classificacao !== 'Sucatear'), [centroCustoFiltro, totalStockTires, dashboardTires]);
+  const dashboardContas = useMemo(() => contas.filter((item) =>
+    centroCustoFiltro === 'todos'
+      ? true
+      : centroCustoFiltro === 'sem_centro'
+        ? !item.veiculoId || vehicleIdsDoCentro.has(item.veiculoId)
+        : Boolean(item.veiculoId) && vehicleIdsDoCentro.has(item.veiculoId)
+  ), [contas, vehicleIdsDoCentro, centroCustoFiltro]);
+  // Estoque de pneus é compartilhado pela empresa (pneus desmontados não pertencem a um centro específico).
+  const dashboardStockTires = totalStockTires;
   const dashboardMaintByCategory = useMemo(() => {
     const values = new Map<string, { categoria: string; valor: number; qtd: number }>();
     dashboardMaintenances.forEach((m) => {
@@ -100,21 +115,61 @@ export default function DashboardPage() {
   const pendingBills = useMemo(() => buildPayables({ fuelings: dashboardFuelings, maintenances: dashboardMaintenances, fines: dashboardFines, tires: dashboardTires, vehicles: dashboardVehicles, pagamentos, contas: dashboardContas, custosFixos: dashboardCustosFixos }), [dashboardFuelings, dashboardMaintenances, dashboardFines, dashboardTires, dashboardVehicles, pagamentos, dashboardContas, dashboardCustosFixos]);
   const overdueBills = pendingBills.filter(item => !item.pagoEm && item.vencimento && item.vencimento < today);
   const runningTrips = useMemo(() => dashboardTrips.filter(trip => trip.kmFinal === null).sort((a, b) => b.data.localeCompare(a.data)), [dashboardTrips]);
-  const monthOperatingCost = dashboardMaintenances.filter(m => m.data.startsWith(thisMonth)).reduce((s, m) => s + (Number(m.valor) || 0), 0)
+  const localMonthOperatingCost = dashboardMaintenances.filter(m => m.data.startsWith(thisMonth)).reduce((s, m) => s + (Number(m.valor) || 0), 0)
     + dashboardFines.filter(f => f.data.startsWith(thisMonth)).reduce((s, f) => s + (Number(f.valor) || 0), 0)
     + dashboardFuelings.filter(f => f.data.startsWith(thisMonth)).reduce((s, f) => s + (Number(f.valorTotal) || 0), 0)
     + dashboardTrips.reduce((sum, trip) => sum + trip.despesas.filter((expense) => expense.origem === 'manual' && expense.data.startsWith(thisMonth)).reduce((sub, expense) => sub + (Number(expense.valor) || 0), 0), 0)
     + dashboardCustosFixos.filter((cost) => cost.ativo && cost.inicio <= thisMonth && (!cost.fim || cost.fim >= thisMonth)).reduce((sum, cost) => sum + (Number(cost.valorMensal) || 0), 0);
-  const centroCustoResumo = (company.centrosCusto || []).map((centro) => {
-    const ids = new Set(vehicles.filter((vehicle) => vehicle.centroCustoId === centro.id).map((vehicle) => vehicle.id));
-    const revenue = trips.filter((trip) => ids.has(trip.veiculoId) && trip.data.startsWith(thisMonth)).reduce((sum, trip) => sum + totalItensViagem(trip), 0);
-    const expenses = maintenances.filter((item) => ids.has(item.veiculoId) && item.data.startsWith(thisMonth)).reduce((sum, item) => sum + (Number(item.valor) || 0), 0)
-      + fines.filter((item) => ids.has(item.veiculoId) && item.data.startsWith(thisMonth)).reduce((sum, item) => sum + (Number(item.valor) || 0), 0)
-      + fuelings.filter((item) => ids.has(item.veiculoId) && item.data.startsWith(thisMonth)).reduce((sum, item) => sum + (Number(item.valorTotal) || 0), 0)
-      + trips.filter((trip) => ids.has(trip.veiculoId)).reduce((sum, trip) => sum + trip.despesas.filter((expense) => expense.origem === 'manual' && expense.data.startsWith(thisMonth)).reduce((sub, expense) => sub + (Number(expense.valor) || 0), 0), 0)
-      + custosFixos.filter((cost) => ids.has(cost.veiculoId) && cost.ativo && cost.inicio <= thisMonth && (!cost.fim || cost.fim >= thisMonth)).reduce((sum, cost) => sum + (Number(cost.valorMensal) || 0), 0);
-    return { id: centro.id, nome: centro.nome, quantidade: ids.size, faturamento: revenue, despesas: expenses, resultado: revenue - expenses, ativo: centro.ativo };
-  }).filter((centro) => centro.ativo || centro.quantidade > 0);
+
+  const serverSummary = liveMode ? centrosCustoResumo : null;
+  const monthOperatingCost = serverSummary
+    ? centroCustoFiltro === 'todos'
+      ? Number(serverSummary.totaisEmpresa.despesas) || 0
+      : centroCustoFiltro === 'sem_centro'
+        ? Number(serverSummary.semCentroCusto.despesas) || 0
+        : Number(serverSummary.centrosCusto.find((row) => row.id === centroCustoFiltro)?.despesas ?? 0) || 0
+    : localMonthOperatingCost;
+
+  const centroCustoResumo = serverSummary
+    ? serverSummary.centrosCusto.map((row) => ({
+        id: row.id,
+        nome: row.nome,
+        quantidade: row.quantidadeVeiculos,
+        faturamento: Number(row.faturamento) || 0,
+        despesas: Number(row.despesas) || 0,
+        resultado: Number(row.resultado) || 0,
+        ativo: row.ativo,
+      }))
+    : (company.centrosCusto || []).map((centro) => {
+        const ids = new Set(vehicles.filter((vehicle) => vehicle.centroCustoId === centro.id).map((vehicle) => vehicle.id));
+        const revenue = trips.filter((trip) => ids.has(trip.veiculoId) && trip.data.startsWith(thisMonth)).reduce((sum, trip) => sum + totalItensViagem(trip), 0);
+        const expenses = maintenances.filter((item) => ids.has(item.veiculoId) && item.data.startsWith(thisMonth)).reduce((sum, item) => sum + (Number(item.valor) || 0), 0)
+          + fines.filter((item) => ids.has(item.veiculoId) && item.data.startsWith(thisMonth)).reduce((sum, item) => sum + (Number(item.valor) || 0), 0)
+          + fuelings.filter((item) => ids.has(item.veiculoId) && item.data.startsWith(thisMonth)).reduce((sum, item) => sum + (Number(item.valorTotal) || 0), 0)
+          + trips.filter((trip) => ids.has(trip.veiculoId)).reduce((sum, trip) => sum + trip.despesas.filter((expense) => expense.origem === 'manual' && expense.data.startsWith(thisMonth)).reduce((sub, expense) => sub + (Number(expense.valor) || 0), 0), 0)
+          + custosFixos.filter((cost) => ids.has(cost.veiculoId) && cost.ativo && cost.inicio <= thisMonth && (!cost.fim || cost.fim >= thisMonth)).reduce((sum, cost) => sum + (Number(cost.valorMensal) || 0), 0);
+        return { id: centro.id, nome: centro.nome, quantidade: ids.size, faturamento: revenue, despesas: expenses, resultado: revenue - expenses, ativo: centro.ativo };
+      }).filter((centro) => centro.ativo || centro.quantidade > 0);
+
+  const semCentroRow = serverSummary
+    ? {
+        quantidade: serverSummary.semCentroCusto.quantidadeVeiculos,
+        faturamento: Number(serverSummary.semCentroCusto.faturamento) || 0,
+        despesas: Number(serverSummary.semCentroCusto.despesas) || 0,
+        resultado: Number(serverSummary.semCentroCusto.resultado) || 0,
+      }
+    : null;
+  const showSemCentroRow = Boolean(
+    semCentroRow &&
+    (centroCustoFiltro === 'sem_centro' ||
+      (centroCustoFiltro === 'todos' && (semCentroRow.quantidade > 0 || semCentroRow.faturamento !== 0 || semCentroRow.despesas !== 0)))
+  );
+  const filterableCentros = (company.centrosCusto || []).filter(
+    (centro) =>
+      centro.ativo ||
+      vehicles.some((v) => v.centroCustoId === centro.id) ||
+      Boolean(serverSummary?.centrosCusto.some((row) => row.id === centro.id))
+  );
   const priorities = [
     ...dashboardPreventiveAlerts.map(al => ({ key: `pm-${al.v.id}-${al.r.id}`, severity: al.status === 'vencida' ? 'critical' : 'warning', title: `${al.r.peca} · ${al.v.placa}`, detail: al.status === 'vencida' ? `Preventiva vencida há ${formatNumber(Math.abs(al.restante || 0))} km` : `Manutenção próxima · faltam ${formatNumber(al.restante || 0)} km`, group: 0, onClick: () => {
       setMaintenancePrefill({ veiculoId: al.v.id, categoria: al.r.categoria, peca: al.r.peca, tipo: 'Preventiva' });
@@ -148,7 +203,12 @@ export default function DashboardPage() {
           <label className="ef-t12_5 font-semibold" htmlFor="dashboard-centro-custo" style={{ color: 'var(--ink2)' }}>Centro de Custo</label>
           <select id="dashboard-centro-custo" className="inp" style={{ minWidth: 210, maxWidth: 300 }} value={centroCustoFiltro} onChange={(e) => setCentroCustoFiltro(e.target.value)}>
             <option value="todos">Todos os centros</option>
-            {(company.centrosCusto || []).filter((centro) => centro.ativo).map((centro) => <option key={centro.id} value={centro.id}>{centro.nome}</option>)}
+            {filterableCentros.map((centro) => (
+              <option key={centro.id} value={centro.id}>
+                {centro.nome}{!centro.ativo ? ' (Inativo)' : ''}
+              </option>
+            ))}
+            <option value="sem_centro">Sem Centro de Custo</option>
           </select>
         </div>
         <span className="ef-dashboard-today"><Clock3 size={15}/> {new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long' }).format(new Date(`${today}T12:00:00`))}</span>
@@ -222,7 +282,7 @@ export default function DashboardPage() {
         />
       </div>
 
-      {(company.centrosCusto || []).length > 0 && (
+      {((company.centrosCusto || []).length > 0 || showSemCentroRow) && (
         <section className="card overflow-hidden ef-rise" aria-labelledby="centro-resumo-title">
           <SectionHead title="Faturamento e despesas por Centro de Custo" sub={`Consolidado do mês atual · ${new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(new Date(`${today}T12:00:00`))}`} />
           <div className="overflow-x-auto">
@@ -230,11 +290,35 @@ export default function DashboardPage() {
               <thead><tr><th>Centro de Custo</th><th className="ef-tr">Veículos</th><th className="ef-tr">Faturamento</th><th className="ef-tr">Despesas</th><th className="ef-tr">Resultado</th></tr></thead>
               <tbody>
                 {centroCustoResumo.filter((row) => centroCustoFiltro === 'todos' || row.id === centroCustoFiltro).map((row) => <tr key={row.id}><td className="font-semibold">{row.nome}{!row.ativo && <span className="ef-t11 ml-2" style={{ color: 'var(--mute)' }}>Inativo</span>}</td><td className="mono text-right">{row.quantidade}</td><td className="mono text-right">{formatCurrency(row.faturamento)}</td><td className="mono text-right">{formatCurrency(row.despesas)}</td><td className="mono text-right font-bold" style={{ color: row.resultado >= 0 ? 'var(--teal-ink)' : 'var(--red-ink)' }}>{formatCurrency(row.resultado)}</td></tr>)}
-                {centroCustoResumo.filter((row) => centroCustoFiltro === 'todos' || row.id === centroCustoFiltro).length === 0 && <tr><td colSpan={5} className="text-center" style={{ color: 'var(--mute)' }}>Nenhum veículo vinculado a este Centro de Custo.</td></tr>}
+                {showSemCentroRow && semCentroRow && (
+                  <tr key="sem-centro">
+                    <td className="font-semibold" style={{ color: 'var(--ink2)' }}>Sem Centro de Custo</td>
+                    <td className="mono text-right">{semCentroRow.quantidade}</td>
+                    <td className="mono text-right">{formatCurrency(semCentroRow.faturamento)}</td>
+                    <td className="mono text-right">{formatCurrency(semCentroRow.despesas)}</td>
+                    <td className="mono text-right font-bold" style={{ color: semCentroRow.resultado >= 0 ? 'var(--teal-ink)' : 'var(--red-ink)' }}>{formatCurrency(semCentroRow.resultado)}</td>
+                  </tr>
+                )}
+                {centroCustoResumo.filter((row) => centroCustoFiltro === 'todos' || row.id === centroCustoFiltro).length === 0 && !showSemCentroRow && <tr><td colSpan={5} className="text-center" style={{ color: 'var(--mute)' }}>Nenhum registro para o filtro selecionado.</td></tr>}
               </tbody>
+              {serverSummary && centroCustoFiltro === 'todos' && (
+                <tfoot>
+                  <tr style={{ borderTop: '2px solid var(--line)', fontWeight: 700 }}>
+                    <td>Total consolidado da empresa</td>
+                    <td className="mono text-right">{vehicles.length}</td>
+                    <td className="mono text-right">{formatCurrency(Number(serverSummary.totaisEmpresa.faturamento) || 0)}</td>
+                    <td className="mono text-right">{formatCurrency(Number(serverSummary.totaisEmpresa.despesas) || 0)}</td>
+                    <td className="mono text-right" style={{ color: (Number(serverSummary.totaisEmpresa.resultado) || 0) >= 0 ? 'var(--teal-ink)' : 'var(--red-ink)' }}>
+                      {formatCurrency(Number(serverSummary.totaisEmpresa.resultado) || 0)}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
-          <p className="px-5 pb-4 ef-t12" style={{ color: 'var(--mute)' }}>Faturamento considera os itens lançados nas viagens. Despesas incluem abastecimentos, manutenções, multas, despesas manuais das viagens e custos fixos ativos.</p>
+          <p className="px-5 pb-4 ef-t12" style={{ color: 'var(--mute)' }}>
+            {serverSummary?.descricaoCriterio || 'Faturamento considera os itens lançados nas viagens. Despesas incluem abastecimentos, manutenções, multas, despesas manuais das viagens e custos fixos ativos.'}
+          </p>
         </section>
       )}
 

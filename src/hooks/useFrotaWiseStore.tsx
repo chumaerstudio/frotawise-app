@@ -5,6 +5,7 @@ import {
   Abastecimento,
   AlertaPreventivaItem,
   AlertaRemold,
+  CentrosCustoConsolidado,
   EmpresaConfig,
   KmAtualLancado,
   Manutencao,
@@ -117,6 +118,7 @@ interface FrotaWiseContextValue {
   maintByCategory: { categoria: string; valor: number; qtd: number }[];
   preventiveList: AlertaPreventivaItem[];
   preventiveAlerts: AlertaPreventivaItem[];
+  centrosCustoResumo: CentrosCustoConsolidado | null;
   selectedChassisVehicleId: string;
   setSelectedChassisVehicleId: React.Dispatch<React.SetStateAction<string>>;
   selectedTireForActionId: string | null;
@@ -180,6 +182,7 @@ interface FrotaWiseContextValue {
   liveError: string | null;
   refreshLiveData: () => Promise<void>;
   runLiveMutation: (method: 'post'|'put'|'patch'|'delete', path: string, payload?: unknown, success?: string, idempotent?: boolean, retryKey?: string) => Promise<boolean>;
+  runLiveRequest: <T = unknown>(method: 'post'|'put'|'patch'|'delete', path: string, payload?: unknown, success?: string, idempotent?: boolean, retryKey?: string) => Promise<T | null>;
 }
 
 const FrotaWiseContext = createContext<FrotaWiseContextValue | null>(null);
@@ -231,33 +234,37 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
   const liveRefreshGeneration = useRef(0);
   const [remotePreventiveList, setRemotePreventiveList] = useState<AlertaPreventivaItem[]>([]);
   const [remoteTireAlerts, setRemoteTireAlerts] = useState<AlertaRemold[]>([]);
+  const [remoteCentrosCustoResumo, setRemoteCentrosCustoResumo] = useState<CentrosCustoConsolidado | null>(null);
+
+  const normalizeCompanyConfig = (value: unknown): EmpresaConfig => {
+    const config = value && typeof value === 'object' && !Array.isArray(value)
+      ? value as Partial<EmpresaConfig>
+      : {};
+    return {
+      ...INITIAL_COMPANY,
+      ...config,
+      regrasPneus: { ...INITIAL_COMPANY.regrasPneus, ...(config.regrasPneus || {}) },
+      regrasModelos: Array.isArray(config.regrasModelos) ? config.regrasModelos : [],
+      regrasManutencao: Array.isArray(config.regrasManutencao) ? config.regrasManutencao : [],
+      centrosCusto: Array.isArray(config.centrosCusto)
+        ? config.centrosCusto.map((centro) => ({
+            ...centro,
+            ativo: centro?.ativo !== false,
+            regrasPneus: { ...INITIAL_COMPANY.regrasPneus, ...(centro?.regrasPneus || {}) },
+            regrasModelos: Array.isArray(centro?.regrasModelos) ? centro.regrasModelos : [],
+            regrasManutencao: Array.isArray(centro?.regrasManutencao) ? centro.regrasManutencao : [],
+            kmAlertaPreventiva: centro?.kmAlertaPreventiva == null || !Number.isFinite(Number(centro.kmAlertaPreventiva))
+              ? KM_AVISO_PREVENTIVA
+              : Math.max(0, Number(centro.kmAlertaPreventiva)),
+          }))
+        : [],
+    };
+  };
+
   const [company, setCompany] = useLocalState<EmpresaConfig>(
     'ecofrota_v3_company',
     liveMode ? {...INITIAL_COMPANY, nomeEmpresa: 'Carregando empresa...', cnpj: ''} : INITIAL_COMPANY,
-    (value) => {
-      const config = value && typeof value === 'object' && !Array.isArray(value)
-        ? value as Partial<EmpresaConfig>
-        : {};
-      return {
-        ...INITIAL_COMPANY,
-        ...config,
-        regrasPneus: { ...INITIAL_COMPANY.regrasPneus, ...(config.regrasPneus || {}) },
-        regrasModelos: Array.isArray(config.regrasModelos) ? config.regrasModelos : [],
-        regrasManutencao: Array.isArray(config.regrasManutencao) ? config.regrasManutencao : [],
-        centrosCusto: Array.isArray(config.centrosCusto)
-          ? config.centrosCusto.map((centro) => ({
-              ...centro,
-              ativo: centro?.ativo !== false,
-              regrasPneus: { ...INITIAL_COMPANY.regrasPneus, ...(centro?.regrasPneus || {}) },
-              regrasModelos: Array.isArray(centro?.regrasModelos) ? centro.regrasModelos : [],
-              regrasManutencao: Array.isArray(centro?.regrasManutencao) ? centro.regrasManutencao : [],
-              kmAlertaPreventiva: centro?.kmAlertaPreventiva == null || !Number.isFinite(Number(centro.kmAlertaPreventiva))
-                ? KM_AVISO_PREVENTIVA
-                : Math.max(0, Number(centro.kmAlertaPreventiva)),
-            }))
-          : [],
-      };
-    }
+    normalizeCompanyConfig
   );
   const [theme, setTheme] = useLocalState<'light' | 'dark'>('ecofrota_v3_theme', 'light');
   const [vehicles, setVehicles] = useLocalState<Veiculo[]>('ecofrota_v3_vehicles', liveMode ? [] : INITIAL_VEHICLES);
@@ -318,6 +325,7 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
           company: EmpresaConfig; vehicles: Veiculo[]; tires: Pneu[];
           maintenances: Manutencao[]; fines: Multa[]; fuelings: Abastecimento[];
           preventiveList: AlertaPreventivaItem[]; tireAlerts: AlertaRemold[];
+          centrosCustoResumo?: CentrosCustoConsolidado | null;
         }>('/bootstrap', { timeout: 30000 }),
         readAllPages('/viagens', 500),
         readAllPages('/custos-fixos', 500),
@@ -331,12 +339,13 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
       const nextPlans = mapPlans(plansResp);
       // Resposta de uma sessão anterior nunca pode sobrescrever dados da atual.
       if (generation !== liveRefreshGeneration.current) return;
-      setCompany(d.company); setVehicles(d.vehicles); setTires(d.tires);
+      setCompany(normalizeCompanyConfig(d.company)); setVehicles(d.vehicles); setTires(d.tires);
       setMaintenances(d.maintenances); setFines(d.fines); setFuelings(d.fuelings);
       setTrips(nextTrips); setCustosFixos(nextCosts);
       setContas(nextAccounts); setPagamentos(nextPlans);
       setRemotePreventiveList(d.preventiveList || []);
       setRemoteTireAlerts(d.tireAlerts || []);
+      setRemoteCentrosCustoResumo(d.centrosCustoResumo ?? null);
       setSelectedChassisVehicleId(prev => d.vehicles.some(v => v.id === prev) ? prev : (d.vehicles[0]?.id || ''));
       setHasLoadedLiveData(true);
       setLiveError(null);
@@ -358,7 +367,7 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
       setCompany({ ...INITIAL_COMPANY, nomeEmpresa: 'Sem sessão', cnpj: '' });
       setVehicles([]); setTires([]); setMaintenances([]); setFuelings([]);
       setFines([]); setTrips([]); setCustosFixos([]); setPagamentos([]); setContas([]);
-      setRemotePreventiveList([]); setRemoteTireAlerts([]); setLiveError(null);
+      setRemotePreventiveList([]); setRemoteTireAlerts([]); setRemoteCentrosCustoResumo(null); setLiveError(null);
       setHasLoadedLiveData(false);
     };
     const sessionChanged = () => {clear(); reload();};
@@ -369,31 +378,43 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveMode]);
 
-  const runLiveMutation = async (method: 'post'|'put'|'patch'|'delete', path: string, payload?: unknown, success?: string, idempotent=false, retryKey?: string): Promise<boolean> => {
+  const runLiveRequest = async <T = unknown>(
+    method: 'post'|'put'|'patch'|'delete',
+    path: string,
+    payload?: unknown,
+    success?: string,
+    idempotent = false,
+    retryKey?: string
+  ): Promise<T | null> => {
     // Bloqueia duplo clique concorrente na mesma operação.
     const flightId = `${method}:${path}`;
-    if (liveMutationInFlight.current.has(flightId)) return false;
+    if (liveMutationInFlight.current.has(flightId)) return null;
     liveMutationInFlight.current.add(flightId);
     setPendingMutationCount(count => count + 1);
     try {
       const headers = idempotent ? {'Idempotency-Key': retryKey || crypto.randomUUID()} : undefined;
-      await httpClient.request({method, url: path, data: payload, headers, timeout: 30000});
+      const resp = await httpClient.request<T>({method, url: path, data: payload, headers, timeout: 30000});
       try {
         await refreshLiveData();
       } catch {
         // O write já foi confirmado: nunca sugerir repetir cegamente uma operação financeira.
         showToast('Operação salva, mas a atualização dos dados falhou. Recarregue para conferir.', 'error');
-        return true;
+        return (resp.data ?? ({} as T));
       }
       if (success) showToast(success);
-      return true;
+      return (resp.data ?? ({} as T));
     } catch (e: unknown) {
       showToast(friendlyError(e), 'error');
-      return false;
+      return null;
     } finally {
       liveMutationInFlight.current.delete(flightId);
       setPendingMutationCount(count => Math.max(0, count - 1));
     }
+  };
+
+  const runLiveMutation = async (method: 'post'|'put'|'patch'|'delete', path: string, payload?: unknown, success?: string, idempotent=false, retryKey?: string): Promise<boolean> => {
+    const res = await runLiveRequest(method, path, payload, success, idempotent, retryKey);
+    return res !== null;
   };
 
   const [toast, setToast] = useState<{ message: string; type: ToastTone; k: number } | null>(
@@ -829,7 +850,7 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
   };
 
   const handleCompleteRecap = (tire: Pneu) => {
-    if (liveMode) return runLiveMutation('post', `/pneus/${tire.id}/concluir-recapagem`, undefined, 'Recapagem concluída.');
+    if (liveMode) return runLiveMutation('post', `/pneus/${tire.id}/concluir-recapagem`, undefined, 'Recapagem concluída.', true);
     setTires((prev) =>
       prev.map((t) =>
         t.id === tire.id
@@ -929,6 +950,7 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
         maintByCategory,
         preventiveList,
         preventiveAlerts,
+        centrosCustoResumo: liveMode ? remoteCentrosCustoResumo : null,
         selectedChassisVehicleId,
         setSelectedChassisVehicleId,
         selectedTireForActionId,
@@ -973,7 +995,7 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
         handleDeleteFuel,
         syncOdometers,
         handleExportBackup,
-        liveMode, isLoadingLiveData, hasLoadedLiveData, pendingMutationCount, liveError, refreshLiveData, runLiveMutation,
+        liveMode, isLoadingLiveData, hasLoadedLiveData, pendingMutationCount, liveError, refreshLiveData, runLiveMutation, runLiveRequest,
       }}
     >
       {children}

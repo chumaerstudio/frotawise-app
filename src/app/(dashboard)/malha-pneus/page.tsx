@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Database, Download, Upload, Settings, CheckCircle2, Plus, Wrench, Pencil, Trash2, Building2 } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
+import { useAuth } from '@/hooks/useAuth';
 import { APP_VERSION, CATEGORIAS_MANUTENCAO, SCHEMA_VERSION, formatNumber } from '@/services/api';
 import { findTireRule, normMedida, normTxt } from '@/services/pneusService';
 import { Btn, Chip, Empty, Field, SectionHead, cx } from '@/components/ui';
@@ -30,8 +31,10 @@ export default function MalhaPneusConfigPage() {
     preventiveList,
     showToast,
     handleExportBackup,
-    liveMode, runLiveMutation, pendingMutationCount,
+    liveMode, runLiveMutation, runLiveRequest, pendingMutationCount,
   } = useEstoquePneus();
+  const { usuario, revalidarSessao } = useAuth();
+  const canManageCostCenters = !liveMode || usuario?.papel === 'ADMIN';
 
   const emptyRule = { marca: '', medida: '', km1: '', km2: '', km3: '', kmSucata: '' };
   const [ruleForm, setRuleForm] = useState(emptyRule);
@@ -88,6 +91,7 @@ export default function MalhaPneusConfigPage() {
       const form = new FormData(); form.append('file', file);
       const result = await httpClient.post('/onboarding/importar-planilha', form, {headers: {'Content-Type': undefined}});
       showToast('Planilha importada: ' + JSON.stringify(result.data.importados));
+      await revalidarSessao();
       window.location.reload();
     } catch (error: unknown) {
       showToast(friendlyError(error, 'Não foi possível importar a planilha.'), 'error');
@@ -104,23 +108,20 @@ export default function MalhaPneusConfigPage() {
   const handleSaveCompany = () => {
     return runLiveMutation('put', '/empresa/config', {
       nomeEmpresa: company.nomeEmpresa, cnpj: company.cnpj, logoUrl: company.logoUrl,
-      regrasPneus: {kmEstocar: company.regrasPneus.kmEstocar, kmRecapar: company.regrasPneus.kmRecapar,
-        kmSucatear: company.regrasPneus.kmSucatear, msgEstocar: company.regrasPneus.msgEstocar,
-        msgRecapar: company.regrasPneus.msgRecapar, msgSucatear: company.regrasPneus.msgSucatear,
-        alertaProximidadeKm: company.regrasPneus.alertaProximidadeKm},
-      centrosCusto: company.centrosCusto || [],
+      regrasPneus: {
+        kmEstocar: company.regrasPneus.kmEstocar,
+        kmRecapar: company.regrasPneus.kmRecapar,
+        kmSucatear: company.regrasPneus.kmSucatear,
+        msgEstocar: company.regrasPneus.msgEstocar || '',
+        msgRecapar: company.regrasPneus.msgRecapar || '',
+        msgSucatear: company.regrasPneus.msgSucatear || '',
+        alertaProximidadeKm: Math.max(0, Number(company.regrasPneus.alertaProximidadeKm) || 0),
+      },
     }, 'Configurações da empresa salvas.');
   };
 
-  const persistCentros = (centros: CentroCusto[], mensagem: string) => {
+  const persistCentrosDemo = (centros: CentroCusto[], mensagem: string) => {
     setCompany((prev) => ({ ...prev, centrosCusto: centros }));
-    if (liveMode) {
-      return runLiveMutation('put', '/empresa/config', {
-        nomeEmpresa: company.nomeEmpresa, cnpj: company.cnpj, logoUrl: company.logoUrl,
-        regrasPneus: company.regrasPneus, regrasModelos: company.regrasModelos,
-        regrasManutencao: company.regrasManutencao, centrosCusto: centros,
-      }, mensagem);
-    }
     showToast(mensagem);
   };
 
@@ -131,31 +132,53 @@ export default function MalhaPneusConfigPage() {
     setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
   };
 
-  const saveCentro = (event: React.FormEvent) => {
+  const saveCentro = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!canManageCostCenters) return;
     const nome = centroForm.nome.trim();
     if (!nome) return;
     const current = (company.centrosCusto || []).find((item) => item.id === editingCentroId);
+    const regrasPayload = {
+      kmEstocar: Math.max(0, Number(centroForm.kmEstocar) || 0),
+      kmRecapar: Math.max(0, Number(centroForm.kmRecapar) || 0),
+      kmSucatear: Math.max(0, Number(centroForm.kmSucatear) || 0),
+      msgEstocar: current?.regrasPneus?.msgEstocar ?? company.regrasPneus.msgEstocar ?? '',
+      msgRecapar: current?.regrasPneus?.msgRecapar ?? company.regrasPneus.msgRecapar ?? '',
+      msgSucatear: current?.regrasPneus?.msgSucatear ?? company.regrasPneus.msgSucatear ?? '',
+      alertaProximidadeKm: Math.max(0, Number(centroForm.alertaPneusKm) || 0),
+    };
+    const kmAlertaPreventiva = Math.max(0, Number(centroForm.alertaPreventivaKm) || 0);
+
+    if (liveMode) {
+      const payload = {
+        nome,
+        descricao: centroForm.descricao.trim(),
+        regrasPneus: regrasPayload,
+        kmAlertaPreventiva,
+      };
+      const saved = current
+        ? await runLiveRequest<CentroCusto>('patch', `/centros-custo/${current.id}`, payload, 'Centro de Custo atualizado.')
+        : await runLiveRequest<CentroCusto>('post', '/centros-custo', payload, 'Centro de Custo cadastrado.');
+      if (saved?.id) {
+        setEditingCentroId(saved.id);
+      }
+      return;
+    }
+
     const centro: CentroCusto = {
       id: current?.id || `cc-${Date.now()}`,
       nome,
       descricao: centroForm.descricao.trim(),
       ativo: current?.ativo !== false,
-      regrasPneus: {
-        ...(current?.regrasPneus || company.regrasPneus),
-        kmEstocar: Math.max(0, Number(centroForm.kmEstocar) || 0),
-        kmRecapar: Math.max(0, Number(centroForm.kmRecapar) || 0),
-        kmSucatear: Math.max(0, Number(centroForm.kmSucatear) || 0),
-        alertaProximidadeKm: Math.max(0, Number(centroForm.alertaPneusKm) || 0),
-      },
+      regrasPneus: { ...(current?.regrasPneus || company.regrasPneus), ...regrasPayload },
       regrasModelos: current?.regrasModelos || [],
       regrasManutencao: current?.regrasManutencao || [],
-      kmAlertaPreventiva: Math.max(0, Number(centroForm.alertaPreventivaKm) || 0),
+      kmAlertaPreventiva,
     };
     const next = current
       ? (company.centrosCusto || []).map((item) => item.id === centro.id ? centro : item)
       : [...(company.centrosCusto || []), centro];
-    persistCentros(next, current ? 'Centro de Custo atualizado.' : 'Centro de Custo cadastrado.');
+    persistCentrosDemo(next, current ? 'Centro de Custo atualizado.' : 'Centro de Custo cadastrado.');
     setEditingCentroId(centro.id);
   };
 
@@ -171,38 +194,99 @@ export default function MalhaPneusConfigPage() {
     });
   };
 
-  const updateCentro = (id: string, updater: (centro: CentroCusto) => CentroCusto, message: string) => {
-    const next = (company.centrosCusto || []).map((centro) => centro.id === id ? updater(centro) : centro);
-    persistCentros(next, message);
+  const toggleCentroAtivo = async (centro: CentroCusto) => {
+    if (!canManageCostCenters) return;
+    const msg = centro.ativo ? 'Centro de Custo desativado.' : 'Centro de Custo ativado.';
+    if (liveMode) {
+      await runLiveMutation('patch', `/centros-custo/${centro.id}`, { ativo: !centro.ativo }, msg);
+      return;
+    }
+    const next = (company.centrosCusto || []).map((item) => item.id === centro.id ? { ...item, ativo: !item.ativo } : item);
+    persistCentrosDemo(next, msg);
   };
 
-  const addCentroTireRule = (event: React.FormEvent) => {
+  const addCentroTireRule = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!canManageCostCenters) return;
     const centro = (company.centrosCusto || []).find((item) => item.id === editingCentroId);
     if (!centro || !centroTireRule.marca.trim()) return;
-    const item: RegraModeloPneu = {
-      id: `ccp-${Date.now()}`, marca: centroTireRule.marca.trim(), medida: centroTireRule.medida.trim(),
-      km1: Number(centroTireRule.km1) || 0, km2: Number(centroTireRule.km2) || 0,
-      km3: Number(centroTireRule.km3) || 0, kmSucata: Number(centroTireRule.kmSucata) || 0,
+    const payload = {
+      marca: centroTireRule.marca.trim(),
+      medida: centroTireRule.medida.trim(),
+      km1: Number(centroTireRule.km1) || 0,
+      km2: Number(centroTireRule.km2) || 0,
+      km3: Number(centroTireRule.km3) || 0,
+      kmSucata: Number(centroTireRule.kmSucata) || 0,
     };
-    if (![item.km1, item.km2, item.km3, item.kmSucata].some((value) => value > 0)) {
+    if (![payload.km1, payload.km2, payload.km3, payload.kmSucata].some((value) => value > 0)) {
       showToast('Informe pelo menos um limite de quilometragem para o pneu.', 'warning');
       return;
     }
-    updateCentro(centro.id, (value) => ({ ...value, regrasModelos: [...value.regrasModelos, item] }), 'Regra de pneu vinculada ao Centro de Custo.');
+    if (liveMode) {
+      const ok = await runLiveMutation(
+        'post',
+        `/centros-custo/${centro.id}/regras-pneus`,
+        payload,
+        'Regra de pneu vinculada ao Centro de Custo.'
+      );
+      if (ok) setCentroTireRule({ marca: '', medida: '', km1: '', km2: '', km3: '', kmSucata: '' });
+      return;
+    }
+    const item: RegraModeloPneu = { id: `ccp-${Date.now()}`, ...payload };
+    const next = (company.centrosCusto || []).map((c) => c.id === centro.id ? { ...c, regrasModelos: [...c.regrasModelos, item] } : c);
+    persistCentrosDemo(next, 'Regra de pneu vinculada ao Centro de Custo.');
     setCentroTireRule({ marca: '', medida: '', km1: '', km2: '', km3: '', kmSucata: '' });
   };
 
-  const addCentroMaintRule = (event: React.FormEvent) => {
+  const removeCentroTireRule = async (centroId: string, ruleId: string) => {
+    if (!canManageCostCenters) return;
+    if (liveMode) {
+      await runLiveMutation('delete', `/centros-custo/${centroId}/regras-pneus/${ruleId}`, undefined, 'Regra de pneu removida.');
+      return;
+    }
+    const next = (company.centrosCusto || []).map((c) =>
+      c.id === centroId ? { ...c, regrasModelos: c.regrasModelos.filter((item) => item.id !== ruleId) } : c
+    );
+    persistCentrosDemo(next, 'Regra de pneu removida.');
+  };
+
+  const addCentroMaintRule = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!canManageCostCenters) return;
     const centro = (company.centrosCusto || []).find((item) => item.id === editingCentroId);
     if (!centro || !centroMaintRule.categoria || !centroMaintRule.peca.trim() || !(Number(centroMaintRule.km) > 0)) return;
-    const item: RegraManutencaoPreventiva = {
-      id: `ccm-${Date.now()}`, modelo: centroMaintRule.modelo.trim(), categoria: centroMaintRule.categoria,
-      peca: centroMaintRule.peca.trim(), km: Math.round(Number(centroMaintRule.km)),
+    const payload = {
+      modelo: centroMaintRule.modelo.trim(),
+      categoria: centroMaintRule.categoria,
+      peca: centroMaintRule.peca.trim(),
+      km: Math.round(Number(centroMaintRule.km)),
     };
-    updateCentro(centro.id, (value) => ({ ...value, regrasManutencao: [...value.regrasManutencao, item] }), 'Regra de manutenção vinculada ao Centro de Custo.');
+    if (liveMode) {
+      const ok = await runLiveMutation(
+        'post',
+        `/centros-custo/${centro.id}/regras-preventivas`,
+        payload,
+        'Regra de manutenção vinculada ao Centro de Custo.'
+      );
+      if (ok) setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
+      return;
+    }
+    const item: RegraManutencaoPreventiva = { id: `ccm-${Date.now()}`, ...payload };
+    const next = (company.centrosCusto || []).map((c) => c.id === centro.id ? { ...c, regrasManutencao: [...c.regrasManutencao, item] } : c);
+    persistCentrosDemo(next, 'Regra de manutenção vinculada ao Centro de Custo.');
     setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
+  };
+
+  const removeCentroMaintRule = async (centroId: string, ruleId: string) => {
+    if (!canManageCostCenters) return;
+    if (liveMode) {
+      await runLiveMutation('delete', `/centros-custo/${centroId}/regras-preventivas/${ruleId}`, undefined, 'Regra preventiva removida.');
+      return;
+    }
+    const next = (company.centrosCusto || []).map((c) =>
+      c.id === centroId ? { ...c, regrasManutencao: c.regrasManutencao.filter((item) => item.id !== ruleId) } : c
+    );
+    persistCentrosDemo(next, 'Regra preventiva removida.');
   };
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -509,6 +593,7 @@ export default function MalhaPneusConfigPage() {
           title="Centros de Custo"
           sub="Classifique os veículos por operação e configure limites próprios de pneus e manutenção preventiva."
         />
+        {canManageCostCenters ? (
         <form onSubmit={saveCentro} className="p-5 space-y-4" style={{ borderBottom: '1px solid var(--line)' }}>
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div><b className="ef-t14">{editingCentroId ? 'Editar Centro de Custo' : 'Novo Centro de Custo'}</b><p className="ef-t12" style={{ color: 'var(--mute)' }}>Os limites abaixo serão aplicados aos veículos vinculados a este centro.</p></div>
@@ -530,8 +615,13 @@ export default function MalhaPneusConfigPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Antecedência de alerta de manutenção (km)"><input type="number" min="0" className="inp mono" value={centroForm.alertaPreventivaKm} onChange={(e) => setCentroForm({ ...centroForm, alertaPreventivaKm: e.target.value })} /></Field>
           </div>
-          <div className="flex justify-end"><Btn type="submit" v="primary" icon={editingCentroId ? CheckCircle2 : Plus}>{editingCentroId ? 'Salvar Centro de Custo' : 'Cadastrar Centro de Custo'}</Btn></div>
+          <div className="flex justify-end"><Btn type="submit" v="primary" loading={pendingMutationCount > 0} icon={editingCentroId ? CheckCircle2 : Plus}>{editingCentroId ? 'Salvar Centro de Custo' : 'Cadastrar Centro de Custo'}</Btn></div>
         </form>
+        ) : (
+          <div className="px-5 py-3 ef-t12_5" style={{ borderBottom: '1px solid var(--line)', color: 'var(--mute)' }}>
+            Visualização somente leitura. Apenas administradores podem cadastrar, editar ou alterar regras de Centros de Custo.
+          </div>
+        )}
 
         <div className="p-5 space-y-3">
           {(company.centrosCusto || []).length === 0 ? (
@@ -543,12 +633,14 @@ export default function MalhaPneusConfigPage() {
                   <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'var(--blue-soft)', color: 'var(--blue-ink)' }}><Building2 size={19} /></div>
                   <div className="min-w-0"><div className="flex items-center gap-2 flex-wrap"><b>{centro.nome}</b><Chip tone={centro.ativo ? 'teal' : 'gray'}>{centro.ativo ? 'Ativo' : 'Inativo'}</Chip></div><p className="ef-t12 mt-1" style={{ color: 'var(--mute)' }}>{centro.descricao || 'Sem descrição'} · {(centro.regrasModelos || []).length} regra(s) de pneus · {(centro.regrasManutencao || []).length} preventiva(s)</p></div>
                 </div>
+                {canManageCostCenters && (
                 <div className="flex items-center gap-2">
                   <Btn sm icon={Pencil} onClick={() => editCentro(centro)}>{editingCentroId === centro.id ? 'Em edição' : 'Editar'}</Btn>
-                  <Btn sm onClick={() => updateCentro(centro.id, (value) => ({ ...value, ativo: !value.ativo }), centro.ativo ? 'Centro de Custo desativado.' : 'Centro de Custo ativado.')}>{centro.ativo ? 'Desativar' : 'Ativar'}</Btn>
+                  <Btn sm loading={pendingMutationCount > 0} onClick={() => void toggleCentroAtivo(centro)}>{centro.ativo ? 'Desativar' : 'Ativar'}</Btn>
                 </div>
+                )}
               </div>
-              {editingCentroId === centro.id && (
+              {canManageCostCenters && editingCentroId === centro.id && (
                 <div className="space-y-4 pt-3" style={{ borderTop: '1px solid var(--line)' }}>
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     <div className="rounded-lg p-3 space-y-3" style={{ background: 'var(--card)', border: '1px solid var(--line)' }}>
@@ -562,9 +654,9 @@ export default function MalhaPneusConfigPage() {
                           <Field label="3º ciclo (km)"><input type="number" min="0" className="inp mono" value={centroTireRule.km3} onChange={(e) => setCentroTireRule({ ...centroTireRule, km3: e.target.value })} /></Field>
                           <Field label="Sucata (km)"><input type="number" min="0" className="inp mono" value={centroTireRule.kmSucata} onChange={(e) => setCentroTireRule({ ...centroTireRule, kmSucata: e.target.value })} /></Field>
                         </div>
-                        <div className="flex justify-end"><Btn sm type="submit" v="primary" icon={Plus}>Adicionar regra</Btn></div>
+                        <div className="flex justify-end"><Btn sm type="submit" v="primary" loading={pendingMutationCount > 0} icon={Plus}>Adicionar regra</Btn></div>
                       </form>
-                      {(centro.regrasModelos || []).length > 0 && <div className="space-y-1">{centro.regrasModelos.map((rule) => <div key={rule.id} className="flex items-center justify-between gap-2 text-sm py-1" style={{ borderTop: '1px solid var(--line2)' }}><span className="min-w-0"><b>{rule.marca}</b> <small style={{ color: 'var(--mute)' }}>{rule.medida || 'Todas as medidas'}</small></span><button type="button" className="icon-btn" aria-label={`Remover regra ${rule.marca}`} onClick={() => updateCentro(centro.id, (value) => ({ ...value, regrasModelos: value.regrasModelos.filter((item) => item.id !== rule.id) }), 'Regra de pneu removida.')}><Trash2 size={15}/></button></div>)}</div>}
+                      {(centro.regrasModelos || []).length > 0 && <div className="space-y-1">{centro.regrasModelos.map((rule) => <div key={rule.id} className="flex items-center justify-between gap-2 text-sm py-1" style={{ borderTop: '1px solid var(--line2)' }}><span className="min-w-0"><b>{rule.marca}</b> <small style={{ color: 'var(--mute)' }}>{rule.medida || 'Todas as medidas'}</small></span><button type="button" className="icon-btn" aria-label={`Remover regra ${rule.marca}`} onClick={() => void removeCentroTireRule(centro.id, rule.id)}><Trash2 size={15}/></button></div>)}</div>}
                     </div>
                     <div className="rounded-lg p-3 space-y-3" style={{ background: 'var(--card)', border: '1px solid var(--line)' }}>
                       <div><b className="ef-t13">Manutenções preventivas</b><p className="ef-t12" style={{ color: 'var(--mute)' }}>Configure em quantos KM cada serviço deve ser realizado nos veículos deste centro.</p></div>
@@ -572,9 +664,9 @@ export default function MalhaPneusConfigPage() {
                         <Field label="Modelo (opcional)"><input className="inp" value={centroMaintRule.modelo} onChange={(e) => setCentroMaintRule({ ...centroMaintRule, modelo: e.target.value })} placeholder="Todos os modelos" /></Field>
                         <Field label="Categoria"><select required className="inp" value={centroMaintRule.categoria} onChange={(e) => setCentroMaintRule({ ...centroMaintRule, categoria: e.target.value })}><option value="">Selecione</option>{CATEGORIAS_MANUTENCAO.map((categoria) => <option key={categoria} value={categoria}>{categoria}</option>)}</select></Field>
                         <div className="grid grid-cols-2 gap-2"><Field label="Peça / serviço"><input required className="inp" value={centroMaintRule.peca} onChange={(e) => setCentroMaintRule({ ...centroMaintRule, peca: e.target.value })} placeholder="Óleo do motor" /></Field><Field label="Intervalo (km)"><input required type="number" min="1" className="inp mono" value={centroMaintRule.km} onChange={(e) => setCentroMaintRule({ ...centroMaintRule, km: e.target.value })} /></Field></div>
-                        <div className="flex justify-end"><Btn sm type="submit" v="primary" icon={Plus}>Adicionar preventiva</Btn></div>
+                        <div className="flex justify-end"><Btn sm type="submit" v="primary" loading={pendingMutationCount > 0} icon={Plus}>Adicionar preventiva</Btn></div>
                       </form>
-                      {(centro.regrasManutencao || []).length > 0 && <div className="space-y-1">{centro.regrasManutencao.map((rule) => <div key={rule.id} className="flex items-center justify-between gap-2 text-sm py-1" style={{ borderTop: '1px solid var(--line2)' }}><span className="min-w-0"><b>{rule.peca}</b> <small style={{ color: 'var(--mute)' }}>{rule.categoria} · {formatNumber(rule.km)} km</small></span><button type="button" className="icon-btn" aria-label={`Remover preventiva ${rule.peca}`} onClick={() => updateCentro(centro.id, (value) => ({ ...value, regrasManutencao: value.regrasManutencao.filter((item) => item.id !== rule.id) }), 'Regra preventiva removida.')}><Trash2 size={15}/></button></div>)}</div>}
+                      {(centro.regrasManutencao || []).length > 0 && <div className="space-y-1">{centro.regrasManutencao.map((rule) => <div key={rule.id} className="flex items-center justify-between gap-2 text-sm py-1" style={{ borderTop: '1px solid var(--line2)' }}><span className="min-w-0"><b>{rule.peca}</b> <small style={{ color: 'var(--mute)' }}>{rule.categoria} · {formatNumber(rule.km)} km</small></span><button type="button" className="icon-btn" aria-label={`Remover preventiva ${rule.peca}`} onClick={() => void removeCentroMaintRule(centro.id, rule.id)}><Trash2 size={15}/></button></div>)}</div>}
                     </div>
                   </div>
                 </div>

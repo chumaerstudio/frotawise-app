@@ -3,7 +3,7 @@
   "info": {
     "title": "FrotaWise API",
     "description": "SaaS B2B multi-tenant",
-    "version": "3.10.0"
+    "version": "3.12.0"
   },
   "paths": {
     "/v1/auth/login": {
@@ -89,19 +89,61 @@
         ]
       }
     },
-    "/v1/bootstrap": {
+    "/v1/centros-custo": {
       "get": {
         "tags": [
-          "Dashboard"
+          "Centros de Custo"
         ],
-        "summary": "Bootstrap",
-        "operationId": "bootstrap_v1_bootstrap_get",
+        "summary": "List Cost Centers",
+        "operationId": "list_cost_centers_v1_centros_custo_get",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Centros de Custo"
+        ],
+        "summary": "Create Cost Center",
+        "operationId": "create_cost_center_v1_centros_custo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CentroCustoCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -113,13 +155,30 @@
         ]
       }
     },
-    "/v1/dashboard/resumo": {
+    "/v1/centros-custo/{item_id}": {
       "get": {
         "tags": [
-          "Dashboard"
+          "Centros de Custo"
         ],
-        "summary": "Dashboard",
-        "operationId": "dashboard_v1_dashboard_resumo_get",
+        "summary": "Get Cost Center",
+        "operationId": "get_cost_center_v1_centros_custo__item_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -128,13 +187,590 @@
                 "schema": {}
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
+        }
+      },
+      "patch": {
+        "tags": [
+          "Centros de Custo"
+        ],
+        "summary": "Update Cost Center",
+        "operationId": "update_cost_center_v1_centros_custo__item_id__patch",
         "security": [
           {
             "HTTPBearer": []
           }
-        ]
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CentroCustoUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/centros-custo/{centro_id}/regras-pneus": {
+      "post": {
+        "tags": [
+          "Centros de Custo"
+        ],
+        "summary": "Add Cost Center Tire Rule",
+        "operationId": "add_cost_center_tire_rule_v1_centros_custo__centro_id__regras_pneus_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "centro_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Centro Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CentroCustoRegraPneuIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/centros-custo/{centro_id}/regras-pneus/{rule_id}": {
+      "put": {
+        "tags": [
+          "Centros de Custo"
+        ],
+        "summary": "Update Cost Center Tire Rule",
+        "operationId": "update_cost_center_tire_rule_v1_centros_custo__centro_id__regras_pneus__rule_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "centro_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Centro Id"
+            }
+          },
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CentroCustoRegraPneuIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Centros de Custo"
+        ],
+        "summary": "Delete Cost Center Tire Rule",
+        "operationId": "delete_cost_center_tire_rule_v1_centros_custo__centro_id__regras_pneus__rule_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "centro_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Centro Id"
+            }
+          },
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/centros-custo/{centro_id}/regras-preventivas": {
+      "post": {
+        "tags": [
+          "Centros de Custo"
+        ],
+        "summary": "Add Cost Center Preventive Rule",
+        "operationId": "add_cost_center_preventive_rule_v1_centros_custo__centro_id__regras_preventivas_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "centro_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Centro Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CentroCustoRegraPreventivaIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/centros-custo/{centro_id}/regras-preventivas/{rule_id}": {
+      "put": {
+        "tags": [
+          "Centros de Custo"
+        ],
+        "summary": "Update Cost Center Preventive Rule",
+        "operationId": "update_cost_center_preventive_rule_v1_centros_custo__centro_id__regras_preventivas__rule_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "centro_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Centro Id"
+            }
+          },
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CentroCustoRegraPreventivaIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Centros de Custo"
+        ],
+        "summary": "Delete Cost Center Preventive Rule",
+        "operationId": "delete_cost_center_preventive_rule_v1_centros_custo__centro_id__regras_preventivas__rule_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "centro_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Centro Id"
+            }
+          },
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bootstrap": {
+      "get": {
+        "tags": [
+          "Dashboard"
+        ],
+        "summary": "Bootstrap",
+        "operationId": "bootstrap_v1_bootstrap_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "periodo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Periodo"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dashboard/resumo": {
+      "get": {
+        "tags": [
+          "Dashboard"
+        ],
+        "summary": "Dashboard",
+        "operationId": "dashboard_v1_dashboard_resumo_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "periodo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Periodo"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dashboard/centros-custo": {
+      "get": {
+        "tags": [
+          "Dashboard"
+        ],
+        "summary": "Dashboard Cost Centers",
+        "operationId": "dashboard_cost_centers_v1_dashboard_centros_custo_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "periodo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Periodo"
+            }
+          },
+          {
+            "name": "centroCustoId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Centrocustoid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/empresa/config": {
@@ -1495,6 +2131,22 @@
               "type": "string",
               "format": "uuid",
               "title": "Item Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -3173,7 +3825,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSession"
+                }
               }
             }
           },
@@ -3202,7 +3856,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Operator"
+                }
               }
             }
           }
@@ -3233,6 +3889,52 @@
         ]
       }
     },
+    "/v1/platform/auth/alterar-senha": {
+      "post": {
+        "tags": [
+          "Plataforma — acesso restrito"
+        ],
+        "summary": "Change Password",
+        "operationId": "change_password_v1_platform_auth_alterar_senha_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformPasswordChangeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSession"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/platform/dashboard/resumo": {
       "get": {
         "tags": [
@@ -3245,7 +3947,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Summary"
+                }
               }
             }
           }
@@ -3292,6 +3996,49 @@
               "default": 0,
               "title": "Offset"
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "ativo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ativo"
+            }
+          },
+          {
+            "name": "ordem",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "recentes",
+                "antigas",
+                "nome_asc",
+                "nome_desc"
+              ],
+              "type": "string",
+              "default": "recentes",
+              "title": "Ordem"
+            }
           }
         ],
         "responses": {
@@ -3299,7 +4046,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyPage"
+                }
               }
             }
           },
@@ -3341,7 +4090,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyCreated"
+                }
               }
             }
           },
@@ -3387,7 +4138,65 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Company"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Plataforma — acesso restrito"
+        ],
+        "summary": "Update Company",
+        "operationId": "update_company_v1_platform_empresas__item_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformCompanyEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Company"
+                }
               }
             }
           },
@@ -3456,7 +4265,193 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyUserPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/usuarios": {
+      "get": {
+        "tags": [
+          "Plataforma — acesso restrito"
+        ],
+        "summary": "Users Directory",
+        "operationId": "users_directory_v1_platform_usuarios_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "empresa_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Empresa Id"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "ADMIN",
+                    "DIRETOR",
+                    "OPERADOR"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Role"
+            }
+          },
+          {
+            "name": "ativo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ativo"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformUserPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/empresas/{item_id}/limite-veiculos": {
+      "patch": {
+        "tags": [
+          "Plataforma — acesso restrito"
+        ],
+        "summary": "Set Company Vehicle Limit",
+        "operationId": "set_company_vehicle_limit_v1_platform_empresas__item_id__limite_veiculos_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformCompanyLimitUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyLimitResult"
+                }
               }
             }
           },
@@ -3512,7 +4507,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResult"
+                }
               }
             }
           },
@@ -3553,6 +4550,96 @@
               "default": 50,
               "title": "Limit"
             }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "empresa_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Empresa Id"
+            }
+          },
+          {
+            "name": "empresa",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "default": "",
+              "title": "Empresa"
+            }
+          },
+          {
+            "name": "acao",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 50
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Acao"
+            }
+          },
+          {
+            "name": "inicio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Inicio"
+            }
+          },
+          {
+            "name": "fim",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fim"
+            }
           }
         ],
         "responses": {
@@ -3560,7 +4647,13 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AuditEvent"
+                  },
+                  "title": "Response Audit V1 Platform Auditoria Get"
+                }
               }
             }
           },
@@ -3743,7 +4836,9 @@
             "type": "string",
             "maxLength": 128,
             "minLength": 12,
-            "title": "Newpassword"
+            "format": "password",
+            "title": "Newpassword",
+            "writeOnly": true
           }
         },
         "additionalProperties": false,
@@ -3752,6 +4847,125 @@
           "newPassword"
         ],
         "title": "AdminResetPassword"
+      },
+      "AdminSession": {
+        "properties": {
+          "accessToken": {
+            "type": "string",
+            "title": "Accesstoken"
+          },
+          "tokenType": {
+            "type": "string",
+            "const": "bearer",
+            "title": "Tokentype"
+          },
+          "usuario": {
+            "$ref": "#/components/schemas/Operator"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "accessToken",
+          "tokenType",
+          "usuario"
+        ],
+        "title": "AdminSession"
+      },
+      "AuditEvent": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "admin_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Admin Id"
+          },
+          "admin_nome": {
+            "type": "string",
+            "title": "Admin Nome"
+          },
+          "empresa_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Empresa Id"
+          },
+          "empresa_nome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Empresa Nome"
+          },
+          "acao": {
+            "type": "string",
+            "title": "Acao"
+          },
+          "detalhes": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Detalhes"
+          },
+          "criado_em": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Criado Em"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "admin_id",
+          "admin_nome",
+          "empresa_id",
+          "empresa_nome",
+          "acao",
+          "detalhes",
+          "criado_em",
+          "request_id"
+        ],
+        "title": "AuditEvent"
       },
       "Body_import_planilha_v1_onboarding_importar_planilha_post": {
         "properties": {
@@ -3767,17 +4981,272 @@
         ],
         "title": "Body_import_planilha_v1_onboarding_importar_planilha_post"
       },
+      "CentroCustoCreate": {
+        "properties": {
+          "nome": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 2,
+            "title": "Nome"
+          },
+          "descricao": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Descricao",
+            "default": ""
+          },
+          "ativo": {
+            "type": "boolean",
+            "title": "Ativo",
+            "default": true
+          },
+          "regrasPneus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CentroCustoRegrasPneusIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kmAlertaPreventiva": {
+            "type": "integer",
+            "maximum": 500000.0,
+            "minimum": 0.0,
+            "title": "Kmalertapreventiva",
+            "default": 500
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "nome"
+        ],
+        "title": "CentroCustoCreate"
+      },
+      "CentroCustoRegraPneuIn": {
+        "properties": {
+          "marca": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Marca"
+          },
+          "medida": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Medida",
+            "default": ""
+          },
+          "km1": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Km1",
+            "default": 0
+          },
+          "km2": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Km2",
+            "default": 0
+          },
+          "km3": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Km3",
+            "default": 0
+          },
+          "kmSucata": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Kmsucata",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "marca"
+        ],
+        "title": "CentroCustoRegraPneuIn"
+      },
+      "CentroCustoRegraPreventivaIn": {
+        "properties": {
+          "modelo": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "Modelo",
+            "default": ""
+          },
+          "categoria": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Categoria"
+          },
+          "peca": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Peca"
+          },
+          "km": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Km"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "categoria",
+          "peca",
+          "km"
+        ],
+        "title": "CentroCustoRegraPreventivaIn"
+      },
+      "CentroCustoRegrasPneusIn": {
+        "properties": {
+          "kmEstocar": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Kmestocar",
+            "default": 40000
+          },
+          "kmRecapar": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Kmrecapar",
+            "default": 75000
+          },
+          "kmSucatear": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Kmsucatear",
+            "default": 130000
+          },
+          "msgEstocar": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Msgestocar",
+            "default": ""
+          },
+          "msgRecapar": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Msgrecapar",
+            "default": ""
+          },
+          "msgSucatear": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Msgsucatear",
+            "default": ""
+          },
+          "alertaProximidadeKm": {
+            "type": "integer",
+            "maximum": 500000.0,
+            "minimum": 0.0,
+            "title": "Alertaproximidadekm",
+            "default": 5000
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CentroCustoRegrasPneusIn"
+      },
+      "CentroCustoUpdate": {
+        "properties": {
+          "nome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome"
+          },
+          "descricao": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Descricao"
+          },
+          "ativo": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ativo"
+          },
+          "regrasPneus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CentroCustoRegrasPneusIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kmAlertaPreventiva": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 500000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kmalertapreventiva"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CentroCustoUpdate"
+      },
       "ChangePassword": {
         "properties": {
           "oldPassword": {
             "type": "string",
-            "title": "Oldpassword"
+            "maxLength": 256,
+            "minLength": 1,
+            "format": "password",
+            "title": "Oldpassword",
+            "writeOnly": true
           },
           "newPassword": {
             "type": "string",
             "maxLength": 128,
             "minLength": 12,
-            "title": "Newpassword"
+            "format": "password",
+            "title": "Newpassword",
+            "writeOnly": true
           }
         },
         "additionalProperties": false,
@@ -3787,6 +5256,268 @@
           "newPassword"
         ],
         "title": "ChangePassword"
+      },
+      "Company": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "nome_empresa": {
+            "type": "string",
+            "title": "Nome Empresa"
+          },
+          "cnpj": {
+            "type": "string",
+            "title": "Cnpj"
+          },
+          "ativo": {
+            "type": "boolean",
+            "title": "Ativo"
+          },
+          "criado_em": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Criado Em"
+          },
+          "limite_veiculos": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limite Veiculos"
+          },
+          "usuarios": {
+            "type": "integer",
+            "title": "Usuarios"
+          },
+          "usuarios_ativos": {
+            "type": "integer",
+            "title": "Usuarios Ativos",
+            "default": 0
+          },
+          "veiculos": {
+            "type": "integer",
+            "title": "Veiculos"
+          },
+          "pneus": {
+            "type": "integer",
+            "title": "Pneus"
+          },
+          "admin_nome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Nome"
+          },
+          "admin_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nome_empresa",
+          "cnpj",
+          "ativo",
+          "criado_em",
+          "usuarios",
+          "veiculos",
+          "pneus"
+        ],
+        "title": "Company"
+      },
+      "CompanyCreated": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "nomeEmpresa": {
+            "type": "string",
+            "title": "Nomeempresa"
+          },
+          "cnpj": {
+            "type": "string",
+            "title": "Cnpj"
+          },
+          "ativo": {
+            "type": "boolean",
+            "title": "Ativo"
+          },
+          "limiteVeiculos": {
+            "type": "integer",
+            "title": "Limiteveiculos"
+          },
+          "primeiroAdminId": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Primeiroadminid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "nomeEmpresa",
+          "cnpj",
+          "ativo",
+          "limiteVeiculos",
+          "primeiroAdminId"
+        ],
+        "title": "CompanyCreated"
+      },
+      "CompanyLimitResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "limiteVeiculos": {
+            "type": "integer",
+            "title": "Limiteveiculos"
+          },
+          "limiteAnterior": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limiteanterior"
+          },
+          "veiculos": {
+            "type": "integer",
+            "title": "Veiculos"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "limiteVeiculos",
+          "limiteAnterior",
+          "veiculos"
+        ],
+        "title": "CompanyLimitResult"
+      },
+      "CompanyPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Company"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "title": "CompanyPage"
+      },
+      "CompanyUser": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "nome": {
+            "type": "string",
+            "title": "Nome"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "ADMIN",
+              "DIRETOR",
+              "OPERADOR"
+            ],
+            "title": "Role"
+          },
+          "ativo": {
+            "type": "boolean",
+            "title": "Ativo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nome",
+          "email",
+          "role",
+          "ativo"
+        ],
+        "title": "CompanyUser"
+      },
+      "CompanyUserPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyUser"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset"
+        ],
+        "title": "CompanyUserPage"
       },
       "CondicoesPagamento": {
         "properties": {
@@ -4281,7 +6012,9 @@
             "type": "string",
             "maxLength": 256,
             "minLength": 1,
-            "title": "Password"
+            "format": "password",
+            "title": "Password",
+            "writeOnly": true
           }
         },
         "additionalProperties": false,
@@ -4329,21 +6062,25 @@
           },
           "km1": {
             "type": "integer",
+            "maximum": 10000000.0,
             "minimum": 0.0,
             "title": "Km1"
           },
           "km2": {
             "type": "integer",
+            "maximum": 10000000.0,
             "minimum": 0.0,
             "title": "Km2"
           },
           "km3": {
             "type": "integer",
+            "maximum": 10000000.0,
             "minimum": 0.0,
             "title": "Km3"
           },
           "kmSucata": {
             "type": "integer",
+            "maximum": 10000000.0,
             "minimum": 0.0,
             "title": "Kmsucata"
           }
@@ -4731,6 +6468,36 @@
         ],
         "title": "MultaStatusIn"
       },
+      "Operator": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "nome": {
+            "type": "string",
+            "title": "Nome"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "const": "PLATFORM_ADMIN",
+            "title": "Role"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nome",
+          "email",
+          "role"
+        ],
+        "title": "Operator"
+      },
       "PagamentoPlanoIn": {
         "properties": {
           "forma": {
@@ -4813,6 +6580,12 @@
           },
           "primeiroAdmin": {
             "$ref": "#/components/schemas/FirstCompanyAdmin"
+          },
+          "limiteVeiculos": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Limiteveiculos"
           }
         },
         "additionalProperties": false,
@@ -4820,15 +6593,75 @@
         "required": [
           "nomeEmpresa",
           "cnpj",
-          "primeiroAdmin"
+          "primeiroAdmin",
+          "limiteVeiculos"
         ],
         "title": "PlatformCompanyCreate"
+      },
+      "PlatformCompanyEdit": {
+        "properties": {
+          "nomeEmpresa": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 2,
+            "title": "Nomeempresa"
+          },
+          "cnpj": {
+            "type": "string",
+            "maxLength": 18,
+            "minLength": 14,
+            "title": "Cnpj"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "nomeEmpresa",
+          "cnpj"
+        ],
+        "title": "PlatformCompanyEdit"
+      },
+      "PlatformCompanyLimitUpdate": {
+        "properties": {
+          "limiteVeiculos": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Limiteveiculos"
+          },
+          "justificativa": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Justificativa"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "limiteVeiculos",
+          "justificativa"
+        ],
+        "title": "PlatformCompanyLimitUpdate"
       },
       "PlatformCompanyStatus": {
         "properties": {
           "ativo": {
             "type": "boolean",
             "title": "Ativo"
+          },
+          "justificativa": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 5
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Justificativa"
           }
         },
         "additionalProperties": false,
@@ -4837,6 +6670,67 @@
           "ativo"
         ],
         "title": "PlatformCompanyStatus"
+      },
+      "PlatformDirectoryUser": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "nome": {
+            "type": "string",
+            "title": "Nome"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "ADMIN",
+              "DIRETOR",
+              "OPERADOR"
+            ],
+            "title": "Role"
+          },
+          "ativo": {
+            "type": "boolean",
+            "title": "Ativo"
+          },
+          "criado_em": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Criado Em"
+          },
+          "empresa_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Empresa Id"
+          },
+          "empresa_nome": {
+            "type": "string",
+            "title": "Empresa Nome"
+          },
+          "empresa_ativa": {
+            "type": "boolean",
+            "title": "Empresa Ativa"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nome",
+          "email",
+          "role",
+          "ativo",
+          "criado_em",
+          "empresa_id",
+          "empresa_nome",
+          "empresa_ativa"
+        ],
+        "title": "PlatformDirectoryUser"
       },
       "PlatformLoginIn": {
         "properties": {
@@ -4868,6 +6762,70 @@
           "totp"
         ],
         "title": "PlatformLoginIn"
+      },
+      "PlatformPasswordChangeIn": {
+        "properties": {
+          "senhaAtual": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 12,
+            "format": "password",
+            "title": "Senhaatual",
+            "writeOnly": true
+          },
+          "novaSenha": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 12,
+            "format": "password",
+            "title": "Novasenha",
+            "writeOnly": true
+          },
+          "totp": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "title": "Totp"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "senhaAtual",
+          "novaSenha",
+          "totp"
+        ],
+        "title": "PlatformPasswordChangeIn"
+      },
+      "PlatformUserPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformDirectoryUser"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "title": "PlatformUserPage"
       },
       "PneuIn": {
         "properties": {
@@ -5210,6 +7168,7 @@
           },
           "km": {
             "type": "integer",
+            "maximum": 10000000.0,
             "exclusiveMinimum": 0.0,
             "title": "Km"
           }
@@ -5228,18 +7187,28 @@
         "properties": {
           "kmEstocar": {
             "type": "integer",
+            "maximum": 10000000.0,
             "minimum": 0.0,
             "title": "Kmestocar"
           },
           "kmRecapar": {
             "type": "integer",
+            "maximum": 10000000.0,
             "minimum": 0.0,
             "title": "Kmrecapar"
           },
           "kmSucatear": {
             "type": "integer",
+            "maximum": 10000000.0,
             "minimum": 0.0,
             "title": "Kmsucatear"
+          },
+          "alertaProximidadeKm": {
+            "type": "integer",
+            "maximum": 500000.0,
+            "minimum": 0.0,
+            "title": "Alertaproximidadekm",
+            "default": 5000
           },
           "msgEstocar": {
             "type": "string",
@@ -5266,6 +7235,74 @@
         ],
         "title": "RegrasGeraisIn"
       },
+      "StatusResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "ativo": {
+            "type": "boolean",
+            "title": "Ativo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "ativo"
+        ],
+        "title": "StatusResult"
+      },
+      "Summary": {
+        "properties": {
+          "empresas": {
+            "type": "integer",
+            "title": "Empresas"
+          },
+          "empresasAtivas": {
+            "type": "integer",
+            "title": "Empresasativas"
+          },
+          "empresasSuspensas": {
+            "type": "integer",
+            "title": "Empresassuspensas"
+          },
+          "empresasRecentes30d": {
+            "type": "integer",
+            "title": "Empresasrecentes30D",
+            "default": 0
+          },
+          "usuarios": {
+            "type": "integer",
+            "title": "Usuarios"
+          },
+          "usuariosAtivos": {
+            "type": "integer",
+            "title": "Usuariosativos",
+            "default": 0
+          },
+          "veiculos": {
+            "type": "integer",
+            "title": "Veiculos"
+          },
+          "pneus": {
+            "type": "integer",
+            "title": "Pneus"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "empresas",
+          "empresasAtivas",
+          "empresasSuspensas",
+          "usuarios",
+          "veiculos",
+          "pneus"
+        ],
+        "title": "Summary"
+      },
       "UsuarioCreate": {
         "properties": {
           "nome": {
@@ -5284,7 +7321,9 @@
             "type": "string",
             "maxLength": 128,
             "minLength": 12,
-            "title": "Password"
+            "format": "password",
+            "title": "Password",
+            "writeOnly": true
           },
           "role": {
             "type": "string",
@@ -5466,6 +7505,40 @@
             "minimum": 2.0,
             "title": "Eixos"
           },
+          "renavam": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renavam"
+          },
+          "chassi": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chassi"
+          },
+          "centroCustoId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Centrocustoid"
+          },
           "kmAtual": {
             "type": "integer",
             "minimum": 0.0,
@@ -5566,6 +7639,40 @@
               }
             ],
             "title": "Eixos"
+          },
+          "renavam": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renavam"
+          },
+          "chassi": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chassi"
+          },
+          "centroCustoId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Centrocustoid"
           },
           "kmAtual": {
             "anyOf": [

@@ -135,11 +135,15 @@ export const getTireLimits = (
   company: EmpresaConfig,
   centroCustoId?: string | null
 ) => {
+  // Precedência oficial alinhada ao backend:
+  // 1) Regra específica do Centro de Custo ativo
+  // 2) Regra específica global da empresa
+  // 3) Limites gerais do Centro de Custo ativo
+  // 4) Limites gerais da empresa
   const centro = (company.centrosCusto || []).find((item) => item.id === centroCustoId && item.ativo);
-  const regrasPneus = centro?.regrasPneus || company.regrasPneus;
-  const regrasModelos = centro?.regrasModelos?.length ? centro.regrasModelos : company.regrasModelos;
-  const g = regrasPneus;
-  const rule = findTireRule(tire, regrasModelos);
+  const g = centro?.regrasPneus || company.regrasPneus;
+  const ccRule = centro?.regrasModelos?.length ? findTireRule(tire, centro.regrasModelos) : null;
+  const rule = ccRule || findTireRule(tire, company.regrasModelos);
   const kmAlerta = Math.max(0, Number(g.alertaProximidadeKm) || 0);
   if (!rule) return {
     kmRecapar: g.kmRecapar,

@@ -2,9 +2,15 @@ import { NextResponse } from 'next/server';
 import { cookies, headers } from 'next/headers';
 import { getServerEnv } from '@/config/env';
 import { SESSION_COOKIE_NAME, verifyCsrfForMutation } from '@/lib/server/auth';
+import {
+  buildSignedBffHeaders,
+  extractClientIp,
+  forwardDiagnosticHeaders,
+} from '@/lib/server/clientIp';
 
 const ALLOWED_TOP_SEGMENTS = new Set([
   'empresa',
+  'centros-custo',
   'veiculos',
   'pneus',
   'manutencoes',
@@ -110,6 +116,7 @@ async function handleBffProxy(
   const upstreamHeaders: Record<string, string> = {
     Authorization: 'Bearer ' + sessionToken,
     Accept: 'application/json, application/problem+json',
+    ...buildSignedBffHeaders(request.method, targetUrl, extractClientIp(request)),
   };
 
   const idempotencyKey = incomingHeaders.get('idempotency-key');
@@ -164,11 +171,11 @@ async function handleBffProxy(
       ? null : await upstreamResponse.arrayBuffer();
     return new NextResponse(responseBody, {
       status: upstreamResponse.status,
-      headers: {
+      headers: forwardDiagnosticHeaders(upstreamResponse.headers, {
         'Content-Type': upstreamResponse.headers.get('content-type') ?? 'application/json',
         'Content-Disposition': upstreamResponse.headers.get('content-disposition') ?? 'inline',
         'Cache-Control': 'no-store, no-cache, must-revalidate, private',
-      },
+      }),
     });
   } catch {
     return NextResponse.json(

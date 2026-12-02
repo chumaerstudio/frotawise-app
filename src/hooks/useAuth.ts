@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { AuthenticatedUserDTO, UserCapabilities } from '@/types/domain';
 import { httpClient } from '@/lib/http/client';
+import { formatRetryAfterWait } from '@/lib/errors';
 import { clearSessionScopedCaches } from '@/lib/queryKeys';
 
 export type AuthStatus =
@@ -28,9 +29,10 @@ export function useAuth() {
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [user, setUser] = useState<AuthenticatedUserDTO | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [retryAfterSeconds, setRetryAfterSeconds] = useState<number | null>(null);
 
-  const checkSession = useCallback(async () => {
-    setStatus('loading');
+  const fetchSession = useCallback(async (silent = false) => {
+    if (!silent) setStatus('loading');
     setErrorMessage(null);
     try {
       const response = await httpClient.get<{ user: AuthenticatedUserDTO }>(
@@ -38,15 +40,21 @@ export function useAuth() {
       );
       setUser(response.data.user);
       setStatus('authenticated');
+      setRetryAfterSeconds(null);
     } catch (err: unknown) {
-      clearSessionScopedCaches();
-      setUser(null);
-
       const axiosStatus = (
         err as { response?: { status?: number; data?: { code?: string } } }
       )?.response?.status;
       const errorCode = (err as { response?: { data?: { code?: string } } })
         ?.response?.data?.code;
+
+      // Em erro transitório (429/503) durante revalidação silenciosa, não destrói a sessão atual.
+      if (silent && (axiosStatus === 429 || axiosStatus === 503)) {
+        return;
+      }
+
+      clearSessionScopedCaches();
+      setUser(null);
 
       if (axiosStatus === 403) {
         setStatus('forbidden');
@@ -64,12 +72,27 @@ export function useAuth() {
     }
   }, []);
 
+  const checkSession = useCallback(async () => {
+    await fetchSession(false);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('frotawise:auth-refresh'));
+    }
+  }, [fetchSession]);
+
   useEffect(() => {
-    void checkSession();
-  }, [checkSession]);
+    void fetchSession(false);
+    const onRefresh = () => {
+      void fetchSession(true);
+    };
+    window.addEventListener('frotawise:auth-refresh', onRefresh);
+    return () => {
+      window.removeEventListener('frotawise:auth-refresh', onRefresh);
+    };
+  }, [fetchSession]);
 
   const login = useCallback(async (email: string, password?: string) => {
     setErrorMessage(null);
+    setRetryAfterSeconds(null);
     if (!password) {
       setErrorMessage('A senha é obrigatória.');
       return false;
@@ -84,14 +107,30 @@ export function useAuth() {
       setUser(response.data.user);
       setStatus('authenticated');
       window.dispatchEvent(new Event('frotawise:session-changed'));
+      window.dispatchEvent(new Event('frotawise:auth-refresh'));
       return true;
     } catch (err: unknown) {
       setUser(null);
       const axiosErr = err as {
-        response?: { status?: number; data?: { detail?: string } };
+        response?: {
+          status?: number;
+          headers?: Record<string, unknown>;
+          data?: { detail?: string };
+        };
       };
       const statusHttp = axiosErr.response?.status;
-      if (statusHttp === 401) {
+      if (statusHttp === 429) {
+        const rawRetry = axiosErr.response?.headers?.['retry-after'];
+        const seconds =
+          typeof rawRetry === 'string' && /^\d+$/.test(rawRetry.trim())
+            ? Number(rawRetry.trim())
+            : 60;
+        setRetryAfterSeconds(seconds);
+        setStatus('unauthenticated');
+        setErrorMessage(
+          `Muitas tentativas de login. ${formatRetryAfterWait(seconds)}`
+        );
+      } else if (statusHttp === 401) {
         setStatus('unauthenticated');
         setErrorMessage('E-mail ou senha incorretos.');
       } else if (statusHttp === 403) {
@@ -103,8 +142,9 @@ export function useAuth() {
       } else {
         setStatus('unauthenticated');
         setErrorMessage(
-          axiosErr.response?.data?.detail ??
-            'Não foi possível autenticar no momento.'
+          typeof axiosErr.response?.data?.detail === 'string'
+            ? axiosErr.response.data.detail
+            : 'Não foi possível autenticar no momento.'
         );
       }
       return false;
@@ -129,6 +169,7 @@ export function useAuth() {
     usuario: user,
     capabilities: user?.capabilities ?? DEFAULT_EMPTY_CAPABILITIES,
     erro: errorMessage,
+    retryAfterSeconds,
     login,
     logout,
     revalidarSessao: checkSession,

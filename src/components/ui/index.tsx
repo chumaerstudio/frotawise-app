@@ -206,13 +206,14 @@ export const FormActions: React.FC<{
   label?: string;
   v?: 'primary' | 'dark' | 'danger' | 'ghost' | 'soft';
   loading?: boolean;
-}> = ({ onCancel, label = 'Salvar', v = 'dark', loading }) => {
+  disabled?: boolean;
+}> = ({ onCancel, label = 'Salvar', v = 'dark', loading, disabled = false }) => {
   const { pendingMutationCount } = useEstoquePneus();
   const pending = loading ?? pendingMutationCount > 0;
   return (
     <div className="flex flex-wrap justify-end gap-2 pt-3 ef-form-actions">
       <Btn type="button" onClick={onCancel} disabled={pending}>Cancelar</Btn>
-      <Btn type="submit" v={v} loading={pending} loadingLabel={label.startsWith('Confirm') ? 'Confirmando…' : 'Salvando…'}>{label}</Btn>
+      <Btn type="submit" v={v} disabled={disabled} loading={pending} loadingLabel={label.startsWith('Confirm') ? 'Confirmando…' : 'Salvando…'}>{label}</Btn>
     </div>
   );
 };

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
 import { LOGO_FROTAWISE } from '@/services/api';
@@ -18,14 +18,29 @@ function resolveRedirectTarget(): string {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login, erro } = useAuth();
+  const { login, erro, retryAfterSeconds } = useAuth();
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (retryAfterSeconds && retryAfterSeconds > 0) {
+      setCooldown(retryAfterSeconds);
+    }
+  }, [retryAfterSeconds]);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setInterval(() => {
+      setCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldown]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (enviando) return;
+    if (enviando || cooldown > 0) return;
 
     setEnviando(true);
     const ok = await login(email.trim(), senha);
@@ -74,10 +89,20 @@ export default function LoginPage() {
           {erro && (
             <p role="alert" className="ef-t13" style={{ color: '#8F2A22' }}>
               {erro}
+              {cooldown > 0
+                ? ` (${cooldown >= 60 ? `${Math.floor(cooldown / 60)}m ${cooldown % 60}s` : `${cooldown}s`})`
+                : ''}
             </p>
           )}
-          <Btn type="submit" v="primary" className="w-full ef-py3" loading={enviando} loadingLabel="Entrando…">
-            Entrar no Painel FrotaWise
+          <Btn
+            type="submit"
+            v="primary"
+            className="w-full ef-py3"
+            disabled={cooldown > 0}
+            loading={enviando}
+            loadingLabel="Entrando…"
+          >
+            {cooldown > 0 ? `Aguarde (${cooldown}s)` : 'Entrar no Painel FrotaWise'}
           </Btn>
         </form>
       </div>

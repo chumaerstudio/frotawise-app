@@ -263,7 +263,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const activeHref = pathname === '/custos-multas'
     ? `/custos-multas?aba=${searchParams.get('aba') || 'maintenances'}`
     : pathname;
-  const activeNav = navItems.find((n) => n.href === activeHref) || navItems.find(n => n.href.split('?')[0] === pathname) || { label: pathname === '/minha-conta' ? 'Minha conta' : 'Visão geral', sub: pathname === '/minha-conta' ? 'Seus dados e preferências de acesso' : '', href: '/', group: 'Início' };
+  const activeNav = navItems.find((n) => n.href === activeHref) || navItems.find(n => n.href.split('?')[0] === pathname) || { label: pathname === '/minha-conta' ? 'Minha conta' : 'Dashboard', sub: pathname === '/minha-conta' ? 'Seus dados e preferências de acesso' : '', href: '/', group: 'Início' };
   const primaryActions: Record<string, { label: string; action: () => void }> = {
     '/veiculos': { label: 'Cadastrar veículo', action: () => setShowVehicleModal(true) },
     '/pneus': { label: 'Cadastrar pneu', action: () => setShowTireModal(true) },
@@ -289,7 +289,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
           <Link
             href="/"
             onClick={() => setMobileNavOpen(false)}
-            title="Voltar para a página inicial (Visão geral)"
+            title="Voltar para a página inicial (Dashboard)"
             className="inline-flex items-center focus:outline-none transition-transform hover:scale-[1.02]"
           >
             {company.logoUrl ? (

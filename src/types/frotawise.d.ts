@@ -119,6 +119,17 @@ export interface ReformaPneu {
   concluida?: boolean;
 }
 
+export interface LimitesResolvidosPneu {
+  kmEstocar: number;
+  kmRecapar: number | null;
+  kmSucatear: number;
+  alertaProximidadeKm: number;
+  etapa: number | null;
+  regraId: string | null;
+  origemRegra: 'centro_custo' | 'global' | 'padrao_centro_custo' | 'padrao_empresa';
+  centroCustoId: string | null;
+}
+
 export interface Pneu {
   id: string;
   /** Aliases opcionais de versões anteriores da interface de pneus. */
@@ -140,6 +151,7 @@ export interface Pneu {
   tipoBanda?: string;
   historicoVeiculos: HistoricoPneu[];
   reformas?: ReformaPneu[];
+  limitesResolvidos?: LimitesResolvidosPneu;
 }
 
 export interface Veiculo {
@@ -334,6 +346,43 @@ export interface AlertaPreventivaItem {
   restante: number | null;
   atual: KmAtualLancado;
   status: StatusAlertaPreventiva;
+  kmAlerta?: number;
+  origemRegra?: 'centro_custo' | 'global';
+  centroCustoId?: string | null;
+}
+
+export interface CentroCustoDetalhamentoDespesas {
+  manutencoes: string;
+  multas: string;
+  abastecimentos: string;
+  despesasViagemManuais: string;
+  custosFixos: string;
+  contasAvulsas: string;
+}
+
+export interface CentroCustoResumoValores {
+  faturamento: string;
+  despesas: string;
+  resultado: string;
+  detalhamento: CentroCustoDetalhamentoDespesas;
+}
+
+export interface CentroCustoResumoItem extends CentroCustoResumoValores {
+  id: string;
+  nome: string;
+  ativo: boolean;
+  quantidadeVeiculos: number;
+}
+
+export interface CentrosCustoConsolidado {
+  periodo: string;
+  criterio: string;
+  descricaoCriterio: string;
+  filtroCentroCustoId: string | null;
+  centrosCusto: CentroCustoResumoItem[];
+  semCentroCusto: CentroCustoResumoValores & { quantidadeVeiculos: number };
+  totais: CentroCustoResumoValores;
+  totaisEmpresa: CentroCustoResumoValores;
 }
 
 export interface AlertaRemold {

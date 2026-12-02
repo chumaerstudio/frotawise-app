@@ -20,4 +20,38 @@ describe('mensagens públicas de erro', () => {
   it('não sugere sucesso quando o serviço não respondeu', () => {
     expect(friendlyError({ message: 'Network Error' })).toContain('indisponível');
   });
+
+  it('preserva mensagens estruturadas de limite comercial e formata Retry-After em 429', () => {
+    expect(
+      friendlyError({
+        response: {
+          status: 403,
+          data: {
+            code: 'VEHICLE_COMPANY_LIMIT_REACHED',
+            detail: 'Limite de veículos da empresa excedido (10). Entre em contato com a equipe FrotaWise para ampliar a capacidade.',
+          },
+        },
+      })
+    ).toContain('Entre em contato com a equipe FrotaWise');
+
+    expect(
+      friendlyError({
+        response: {
+          status: 429,
+          headers: { 'retry-after': '45' },
+          data: { detail: 'Muitas tentativas.' },
+        },
+      })
+    ).toContain('45 s');
+
+    expect(
+      friendlyError({
+        response: {
+          status: 429,
+          headers: { 'retry-after': '180' },
+          data: { detail: 'Muitas tentativas.' },
+        },
+      })
+    ).toContain('3 min');
+  });
 });

@@ -11,7 +11,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 export default function VeiculosPage() {
   const router = useRouter();
-  const { usuario, revalidarSessao } = useAuth();
+  const { usuario, capabilities, revalidarSessao } = useAuth();
   const {
     company,
     vehicles,
@@ -27,8 +27,8 @@ export default function VeiculosPage() {
   const companyVehicleCount = liveMode && usuario?.veiculosEmpresa != null ? Math.max(usuario.veiculosEmpresa, vehicles.length) : vehicles.length;
   const companyVehicleLimit = liveMode ? (usuario?.limiteVeiculosEmpresa ?? null) : null;
   const companyLimitReached = companyVehicleLimit !== null && companyVehicleCount >= companyVehicleLimit;
-  const canEdit = liveMode && usuario?.capabilities.canManageVehicles;
-  const canDelete = liveMode && usuario?.papel === 'ADMIN';
+  const canEdit = !liveMode || capabilities.canManageVehicles;
+  const canDelete = !liveMode || capabilities.canManageVehicles;
   const [editing,setEditing] = useState<(typeof vehicles)[number] | null>(null);
   const [deleting, setDeleting] = useState<(typeof vehicles)[number] | null>(null);
   const [query, setQuery] = useState('');

@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Wrench, FileWarning, Plus, Calendar, Eye, Pencil, Trash2 } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
+import { useAuth } from '@/hooks/useAuth';
 import { formatCurrency, formatNumber } from '@/services/api';
 import { Btn, Chip, Empty, Modal, Plate, PlateFilter } from '@/components/ui';
 import { getMultaStatusTone } from '@/services/statusTones';
@@ -36,6 +37,11 @@ export default function CustosMultasPage() {
     setPendingConfirmation,
     liveMode, runLiveMutation,
   } = useEstoquePneus();
+
+  const { capabilities } = useAuth();
+  const canManageMaint = !liveMode || capabilities.canManageMaintenances;
+  const canManageFines = !liveMode || capabilities.canManageFines;
+  const canManageFixed = !liveMode || capabilities.canManageFixedCosts;
 
   const selectedTab = searchParams.get('aba');
   const expenseSubTab: 'maintenances' | 'fines' | 'fixed' = selectedTab === 'fines' || selectedTab === 'fixed' ? selectedTab : 'maintenances';
@@ -158,7 +164,7 @@ export default function CustosMultasPage() {
           </button>
         </div>
         <div className="flex items-center gap-2 ef-expense-actions">
-          {expenseSubTab === 'fixed' && (
+          {expenseSubTab === 'fixed' && canManageFixed && (
             <Btn v="primary" icon={Plus} onClick={() => {setNewCostKey(crypto.randomUUID()); setFixedModal({ custo: null });}}>
               Cadastrar custo fixo
             </Btn>
@@ -231,7 +237,7 @@ export default function CustosMultasPage() {
                         <th>Vigência</th>
                         <th className="ef-tc">Situação</th>
                         <th className="ef-tc">Mês atual (Financeiro)</th>
-                        <th className="ef-tr">Ações</th>
+                        {canManageFixed && <th className="ef-tr">Ações</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -257,10 +263,12 @@ export default function CustosMultasPage() {
                             <td className="text-center">
                               {fin ? <Chip tone={fin.tone}>{fin.label} · {fin.venc.split('-').reverse().slice(0, 2).join('/')}</Chip> : <span style={{ color: 'var(--mute)' }}>—</span>}
                             </td>
-                            <td className="text-right whitespace-nowrap ef-sx15">
-                              <Btn sm onClick={() => {setNewCostKey(''); setFixedModal({ custo: c });}}>Editar</Btn>
-                              <Btn sm className="ef-del" onClick={() => deleteFixed(c)}>Excluir</Btn>
-                            </td>
+                            {canManageFixed && (
+                              <td className="text-right whitespace-nowrap ef-sx15">
+                                <Btn sm onClick={() => {setNewCostKey(''); setFixedModal({ custo: c });}}>Editar</Btn>
+                                <Btn sm className="ef-del" onClick={() => deleteFixed(c)}>Excluir</Btn>
+                              </td>
+                            )}
                           </tr>
                         );
                       })}
@@ -292,7 +300,7 @@ export default function CustosMultasPage() {
                     <th>Descrição</th>
                     <th>Oficina</th>
                     <th className="ef-tr">Valor</th>
-                    <th className="ef-tr">Ações</th>
+                    {canManageMaint && <th className="ef-tr">Ações</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -334,18 +342,20 @@ export default function CustosMultasPage() {
                         <td style={{ maxWidth: 320 }}>{m.descricao}</td>
                         <td style={{ color: 'var(--ink2)' }}>{m.fornecedor}</td>
                         <td className="mono text-right font-bold">{formatCurrency(m.valor)}</td>
-                        <td className="text-right whitespace-nowrap ef-sx15">
-                          <Btn sm onClick={() => startEditMaint(m)}>
-                            Editar
-                          </Btn>
-                          <Btn
-                            sm
-                            className="ef-del"
-                            onClick={() => handleDeleteMaintenance(m)}
-                          >
-                            Excluir
-                          </Btn>
-                        </td>
+                        {canManageMaint && (
+                          <td className="text-right whitespace-nowrap ef-sx15">
+                            <Btn sm onClick={() => startEditMaint(m)}>
+                              Editar
+                            </Btn>
+                            <Btn
+                              sm
+                              className="ef-del"
+                              onClick={() => handleDeleteMaintenance(m)}
+                            >
+                              Excluir
+                            </Btn>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -401,8 +411,10 @@ export default function CustosMultasPage() {
                       <td className="ef-tr">
                         <RowActionsMenu label={`Ações da multa ${f.codigo || f.id}`} actions={[
                           { label: 'Ver detalhes', icon: Eye, onClick: () => setDetailFineId(f.id) },
-                          { label: 'Editar multa', icon: Pencil, onClick: () => startEditFine(f) },
-                          { label: 'Excluir multa', icon: Trash2, danger: true, onClick: () => handleDeleteFine(f) },
+                          ...(canManageFines ? [
+                            { label: 'Editar multa', icon: Pencil, onClick: () => startEditFine(f) },
+                            { label: 'Excluir multa', icon: Trash2, danger: true, onClick: () => handleDeleteFine(f) },
+                          ] : []),
                         ]} />
                       </td>
                     </tr>
@@ -422,8 +434,10 @@ export default function CustosMultasPage() {
                 <div className="ef-mobile-fine-bottom"><div><small>Valor da multa</small><b className="mono">{formatCurrency(f.valor)}</b></div><div><small>Motorista</small><b>{f.identificado === false && !nic ? 'Não identificado' : f.motorista || 'Não informado'}</b></div></div>
                 <div className="ef-mobile-fine-actions"><span className="ef-t12" style={{ color: 'var(--mute)' }}>Toque no código para ver detalhes</span><RowActionsMenu label={`Ações da multa ${f.codigo || f.id}`} actions={[
                   { label: 'Ver detalhes', icon: Eye, onClick: () => setDetailFineId(f.id) },
-                  { label: 'Editar multa', icon: Pencil, onClick: () => startEditFine(f) },
-                  { label: 'Excluir multa', icon: Trash2, danger: true, onClick: () => handleDeleteFine(f) },
+                  ...(canManageFines ? [
+                    { label: 'Editar multa', icon: Pencil, onClick: () => startEditFine(f) },
+                    { label: 'Excluir multa', icon: Trash2, danger: true, onClick: () => handleDeleteFine(f) },
+                  ] : []),
                 ]}/></div>
               </article>;
             })}

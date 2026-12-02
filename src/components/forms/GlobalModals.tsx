@@ -64,7 +64,7 @@ import type {
 
 export const GlobalModals: React.FC = () => {
   const router = useRouter();
-  const { usuario, revalidarSessao } = useAuth();
+  const { usuario, capabilities, revalidarSessao } = useAuth();
   const {
     company,
     vehicles,
@@ -1507,7 +1507,7 @@ export const GlobalModals: React.FC = () => {
     <>
       {renderVehicleDrawer()}
 
-      {tireActionModal && (
+      {tireActionModal && (!liveMode || capabilities.canManageTires) && (
         <Modal
           title={`Pneu Fogo #${tireActionModal.tire.fogo} · ${
             tireActionModal.targetAction === 'AddKm'
@@ -1715,7 +1715,7 @@ export const GlobalModals: React.FC = () => {
                           {h.kmVeiculo != null ? ` · hodômetro do veículo ${formatNumber(h.kmVeiculo)} km` : ''}
                         </div>
                       )}
-                      {ultimaEditavel?.id === h.id && !h.cancelada && (
+                      {(!liveMode || capabilities.canManageTires) && ultimaEditavel?.id === h.id && !h.cancelada && (
                         <div className="mt-2">
                           {historyEdit?.id === h.id ? (
                             <div className="flex items-center gap-2">
@@ -1807,7 +1807,7 @@ export const GlobalModals: React.FC = () => {
         );
       })()}
 
-      {showVehicleModal && (
+      {showVehicleModal && (!liveMode || capabilities.canManageVehicles) && (
         <Modal title="Cadastrar veículo" onClose={() => setShowVehicleModal(false)}>
           <form onSubmit={handleCreateVehicle} className="space-y-3">
             {liveMode && companyVehicleLimit !== null && (
@@ -1927,7 +1927,7 @@ export const GlobalModals: React.FC = () => {
         </Modal>
       )}
 
-      {showTireModal && (
+      {showTireModal && (!liveMode || capabilities.canManageTires) && (
         <Modal title={editingTireId ? 'Editar pneu' : 'Cadastrar pneu'} onClose={closeTireModal}>
           <form onSubmit={editingTireId ? handleUpdateTire : handleCreateTire} className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
@@ -2051,7 +2051,7 @@ export const GlobalModals: React.FC = () => {
         </Modal>
       )}
 
-      {showMaintenanceModal && (
+      {showMaintenanceModal && (!liveMode || capabilities.canManageMaintenances) && (
         <Modal
           wide
           title={editingMaintId ? 'Editar manutenção' : 'Lançar manutenção'}
@@ -2261,7 +2261,7 @@ export const GlobalModals: React.FC = () => {
         </Modal>
       )}
 
-      {showFuelModal && (
+      {showFuelModal && (!liveMode || capabilities.canManageFuelings) && (
         <Modal
           wide
           title={editingFuelId ? 'Editar abastecimento' : 'Lançar abastecimento'}
@@ -2446,7 +2446,7 @@ export const GlobalModals: React.FC = () => {
         </Modal>
       )}
 
-      {showFineModal && (
+      {showFineModal && (!liveMode || capabilities.canManageFines) && (
         <Modal
           wide
           title={

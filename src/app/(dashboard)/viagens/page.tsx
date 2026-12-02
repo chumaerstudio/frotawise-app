@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { tripPayload } from '@/services/operacional39Service';
 import { Route, Plus, Fuel, DollarSign, Gauge, CheckCircle2, Eye, Pencil, Trash2 } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
+import { useAuth } from '@/hooks/useAuth';
 import { formatCurrency, formatNumber, today } from '@/services/api';
 import { Btn, Chip, Empty, Field, FormActions, Kpi, Modal, Plate, PlateFilter, SectionHead } from '@/components/ui';
 import { normPlaca } from '@/services/multasService';
@@ -49,6 +50,9 @@ export default function ViagensPage() {
     liveMode, runLiveMutation,
   } = useEstoquePneus();
 
+  const { capabilities } = useAuth();
+  const canWriteTrips = !liveMode || capabilities.canManageTrips;
+
   const [plate, setPlate] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -72,12 +76,12 @@ export default function ViagensPage() {
   // A home aponta para o próprio registro; abre a conclusão sem exigir nova busca.
   const completionTarget = searchParams.get('concluir');
   useEffect(() => {
-    if (!completionTarget || completionTarget === handledDeepLink.current) return;
+    if (!canWriteTrips || !completionTarget || completionTarget === handledDeepLink.current) return;
     const trip = trips.find(t => t.id === completionTarget && t.kmFinal === null);
     if (!trip) return;
     handledDeepLink.current = completionTarget;
     startCompletion(trip);
-  }, [completionTarget, trips]);
+  }, [canWriteTrips, completionTarget, trips]);
 
   const plates = useMemo(() => vehicles.map((v) => v.placa).sort(), [vehicles]);
   const rows = useMemo(() => {
@@ -240,9 +244,11 @@ export default function ViagensPage() {
           title="Viagens"
           sub="Registros de percurso, cargas e despesas. Abastecimentos vinculados compõem o custo da viagem."
         >
-          <Btn v="primary" icon={Plus} onClick={openNew}>
-            Registrar viagem
-          </Btn>
+          {canWriteTrips && (
+            <Btn v="primary" icon={Plus} onClick={openNew}>
+              Registrar viagem
+            </Btn>
+          )}
         </SectionHead>
         <div className="px-5 py-3 flex flex-wrap items-center gap-3" style={{ borderTop: '1px solid var(--line2)' }}>
           <PlateFilter id="plate-trips" value={plate} onChange={setPlate} plates={plates} />
@@ -299,11 +305,13 @@ export default function ViagensPage() {
                       </td>
                       <td className="ef-tr">
                         <div className="ef-record-actions">
-                          {t.kmFinal === null && <Btn sm v="primary" icon={CheckCircle2} onClick={() => startCompletion(t)}>Concluir</Btn>}
+                          {canWriteTrips && t.kmFinal === null && <Btn sm v="primary" icon={CheckCircle2} onClick={() => startCompletion(t)}>Concluir</Btn>}
                           <RowActionsMenu label={`Ações da viagem nº ${t.numero}`} actions={[
                             { label: 'Ver detalhes', icon: Eye, onClick: () => setDetailTrip(t) },
-                            { label: 'Editar viagem', icon: Pencil, onClick: () => openEdit(t) },
-                            { label: 'Excluir viagem', icon: Trash2, danger: true, onClick: () => remove(t) },
+                            ...(canWriteTrips ? [
+                              { label: 'Editar viagem', icon: Pencil, onClick: () => openEdit(t) },
+                              { label: 'Excluir viagem', icon: Trash2, danger: true, onClick: () => remove(t) },
+                            ] : []),
                           ]} />
                         </div>
                       </td>
@@ -322,11 +330,13 @@ export default function ViagensPage() {
               <div className="ef-mobile-trip-meta">{vehicle ? <Plate v={vehicle}/> : 'Veículo indisponível'}<time dateTime={t.data}>{t.data}</time></div>
               <div className="ef-mobile-trip-facts"><span><small>Distância</small><b>{distanciaViagem(t) === null ? '—' : `${formatNumber(distanciaViagem(t) || 0)} km`}</b></span><span><small>Despesas</small><b>{formatCurrency(totalDespesasViagem(t))}</b></span><span><small>Saldo registrado</small><b style={{color:amount >= 0 ? 'var(--teal-ink)' : 'var(--red-ink)'}}>{formatCurrency(amount)}</b></span></div>
               <div className="ef-mobile-trip-actions">
-                {t.kmFinal === null && <Btn sm v="primary" icon={CheckCircle2} onClick={() => startCompletion(t)}>Concluir</Btn>}
+                {canWriteTrips && t.kmFinal === null && <Btn sm v="primary" icon={CheckCircle2} onClick={() => startCompletion(t)}>Concluir</Btn>}
                 <RowActionsMenu label={`Ações da viagem nº ${t.numero}`} actions={[
                   { label: 'Ver detalhes', icon: Eye, onClick: () => setDetailTrip(t) },
-                  { label: 'Editar viagem', icon: Pencil, onClick: () => openEdit(t) },
-                  { label: 'Excluir viagem', icon: Trash2, danger: true, onClick: () => remove(t) },
+                  ...(canWriteTrips ? [
+                    { label: 'Editar viagem', icon: Pencil, onClick: () => openEdit(t) },
+                    { label: 'Excluir viagem', icon: Trash2, danger: true, onClick: () => remove(t) },
+                  ] : []),
                 ]}/>
               </div>
             </article>;

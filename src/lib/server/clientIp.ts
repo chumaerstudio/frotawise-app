@@ -47,7 +47,7 @@ export function buildSignedBffHeaders(
   };
 }
 
-/** Copia Retry-After (inteiro) e X-Request-ID (UUID) validados da resposta do backend. */
+/** Copia Retry-After (inteiro), X-Request-ID (UUID) e ETag validados da resposta do backend. */
 export function forwardDiagnosticHeaders(
   upstreamHeaders: Headers,
   base: Record<string, string>
@@ -60,6 +60,10 @@ export function forwardDiagnosticHeaders(
   const requestId = upstreamHeaders.get('x-request-id')?.trim();
   if (requestId && /^[a-f\d-]{36}$/i.test(requestId)) {
     out['X-Request-ID'] = requestId;
+  }
+  const etag = upstreamHeaders.get('etag')?.trim();
+  if (etag && /^(?:W\/)?"[^"\r\n]{1,128}"$/.test(etag)) {
+    out['ETag'] = etag;
   }
   return out;
 }

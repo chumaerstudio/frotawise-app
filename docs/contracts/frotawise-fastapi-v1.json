@@ -773,6 +773,90 @@
         }
       }
     },
+    "/v1/dashboard/preferencias": {
+      "get": {
+        "tags": [
+          "Dashboard"
+        ],
+        "summary": "Get Dashboard Preferences",
+        "operationId": "get_dashboard_preferences_v1_dashboard_preferencias_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Dashboard"
+        ],
+        "summary": "Put Dashboard Preferences",
+        "operationId": "put_dashboard_preferences_v1_dashboard_preferencias_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardPreferenceUpdateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/empresa/config": {
       "get": {
         "tags": [
@@ -807,6 +891,51 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/EmpresaConfigIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/empresa/regras-pneus": {
+      "put": {
+        "tags": [
+          "Empresa e regras"
+        ],
+        "summary": "Update Operational Tire Rules",
+        "description": "Atualiza exclusivamente regras operacionais gerais de pneus (ADMIN e OPERADOR).",
+        "operationId": "update_operational_tire_rules_v1_empresa_regras_pneus_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegrasGeraisIn"
               }
             }
           },
@@ -5812,6 +5941,157 @@
         ],
         "title": "CustoFixoIn"
       },
+      "DashboardConfigIn": {
+        "properties": {
+          "schemaVersion": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schemaversion",
+            "default": 1
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "padrao",
+              "visao_executiva",
+              "gestao_operacional",
+              "pneus_manutencao",
+              "personalizado"
+            ],
+            "title": "Preset",
+            "default": "personalizado"
+          },
+          "widgets": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "fleet_operating",
+                "operational_pending",
+                "monthly_operating_cost",
+                "overdue_payments",
+                "operational_priorities",
+                "running_trips",
+                "cost_center_financial",
+                "scheduled_actions",
+                "maintenance_costs",
+                "fuel_efficiency",
+                "expenses_by_vehicle",
+                "tire_distribution",
+                "recent_records",
+                "preventive_maintenance"
+              ]
+            },
+            "type": "array",
+            "maxItems": 14,
+            "title": "Widgets"
+          },
+          "layouts": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/DashboardGridItemIn"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "lg",
+                "md",
+                "sm",
+                "xs"
+              ]
+            },
+            "type": "object",
+            "title": "Layouts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DashboardConfigIn"
+      },
+      "DashboardGridItemIn": {
+        "properties": {
+          "i": {
+            "type": "string",
+            "enum": [
+              "fleet_operating",
+              "operational_pending",
+              "monthly_operating_cost",
+              "overdue_payments",
+              "operational_priorities",
+              "running_trips",
+              "cost_center_financial",
+              "scheduled_actions",
+              "maintenance_costs",
+              "fuel_efficiency",
+              "expenses_by_vehicle",
+              "tire_distribution",
+              "recent_records",
+              "preventive_maintenance"
+            ],
+            "title": "I"
+          },
+          "x": {
+            "type": "integer",
+            "maximum": 11.0,
+            "minimum": 0.0,
+            "title": "X"
+          },
+          "y": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 0.0,
+            "title": "Y"
+          },
+          "w": {
+            "type": "integer",
+            "maximum": 12.0,
+            "minimum": 1.0,
+            "title": "W"
+          },
+          "h": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "H"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "i",
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "title": "DashboardGridItemIn"
+      },
+      "DashboardPreferenceUpdateIn": {
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/DashboardConfigIn"
+          },
+          "expectedRevision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedrevision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config"
+        ],
+        "title": "DashboardPreferenceUpdateIn"
+      },
       "DespesaManualIn": {
         "properties": {
           "descricao": {
@@ -5873,15 +6153,21 @@
             "default": ""
           },
           "regrasPneus": {
-            "$ref": "#/components/schemas/RegrasGeraisIn"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RegrasGeraisIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "nomeEmpresa",
-          "cnpj",
-          "regrasPneus"
+          "cnpj"
         ],
         "title": "EmpresaConfigIn"
       },
@@ -7352,6 +7638,11 @@
               }
             ],
             "title": "Limiteveiculos"
+          },
+          "dashboardAccess": {
+            "type": "boolean",
+            "title": "Dashboardaccess",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -7428,6 +7719,17 @@
               }
             ],
             "title": "Limiteveiculos"
+          },
+          "dashboardAccess": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dashboardaccess"
           }
         },
         "additionalProperties": false,

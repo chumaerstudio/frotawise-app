@@ -3,18 +3,9 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
-import { LOGO_FROTAWISE } from '@/services/api';
+import { APP_BRAND_NAME, LOGO_MANAGERWISE } from '@/assets/brand';
+import { resolveSafeRedirectTarget } from '@/lib/permissions';
 import { Btn, Field } from '@/components/ui';
-
-/** Aceita apenas caminhos internos (evita open redirect via ?redirect=). */
-function resolveRedirectTarget(): string {
-  if (typeof window === 'undefined') return '/';
-  const target = new URLSearchParams(window.location.search).get('redirect');
-  if (target && target.startsWith('/') && !target.startsWith('//')) {
-    return target;
-  }
-  return '/';
-}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -43,25 +34,41 @@ export default function LoginPage() {
     if (enviando || cooldown > 0) return;
 
     setEnviando(true);
-    const ok = await login(email.trim(), senha);
+    const loggedUser = await login(email.trim(), senha);
     setEnviando(false);
 
-    if (ok) {
-      router.push(resolveRedirectTarget());
+    if (loggedUser) {
+      const rawRedirect =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('redirect')
+          : null;
+      const safeTarget = resolveSafeRedirectTarget(rawRedirect, loggedUser.capabilities);
+      router.replace(safeTarget);
       router.refresh();
     }
   };
 
   return (
-    <div className="ef min-h-screen flex items-center justify-center p-6" style={{ background: 'linear-gradient(180deg,#0B2342 0%,#08192F 100%)' }}>
+    <div
+      className="ef min-h-screen flex items-center justify-center p-6"
+      style={{ background: 'linear-gradient(180deg,#0B2342 0%,#08192F 100%)' }}
+    >
       <div className="card w-full max-w-md p-8 space-y-6 ef-pop">
-        <div className="p-4 rounded-xl flex justify-center" style={{ background: '#0B2342' }}>
-          <img src={LOGO_FROTAWISE} alt="FrotaWise" className="h-12 w-auto" />
+        <div
+          className="px-6 py-5 rounded-xl flex justify-center items-center"
+          style={{ background: 'linear-gradient(135deg,#0B2342 0%,#0F2C52 100%)' }}
+        >
+          <img
+            src={LOGO_MANAGERWISE}
+            alt={APP_BRAND_NAME}
+            draggable={false}
+            className="h-9 w-auto max-w-[230px] object-contain"
+          />
         </div>
         <div className="text-center">
-          <h1 className="ef-t22 font-semibold">Acesso Corporativo FrotaWise</h1>
+          <h1 className="ef-t22 font-semibold">Acesso Corporativo {APP_BRAND_NAME}</h1>
           <p className="ef-t13 mt-1" style={{ color: 'var(--mute)' }}>
-            Gestão de Frotas, Chassi Interativo e Ciclo de Recapagem
+            Gestão de Frotas, Chassi Interativo, Custos e Financeiro
           </p>
         </div>
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -102,7 +109,7 @@ export default function LoginPage() {
             loading={enviando}
             loadingLabel="Entrando…"
           >
-            {cooldown > 0 ? `Aguarde (${cooldown}s)` : 'Entrar no Painel FrotaWise'}
+            {cooldown > 0 ? `Aguarde (${cooldown}s)` : `Entrar no ${APP_BRAND_NAME}`}
           </Btn>
         </form>
       </div>

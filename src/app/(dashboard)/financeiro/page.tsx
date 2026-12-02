@@ -21,6 +21,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
+import { useAuth } from '@/hooks/useAuth';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { formatCurrency, formatDec, formatNumber } from '@/services/api';
@@ -105,6 +106,9 @@ export default function FinanceiroPage() {
     liveMode, runLiveMutation, refreshLiveData,
   } = useEstoquePneus();
 
+  const { capabilities } = useAuth();
+  const canWriteFinance = !liveMode || capabilities.canManageFinance;
+
   const [periodo, setPeriodo] = useState('todos');
   const [abaAvisos, setAbaAvisos] = useState<'vencidos' | 'pagos'>('vencidos');
   const [expandirAvisos, setExpandirAvisos] = useState(false);
@@ -133,8 +137,12 @@ export default function FinanceiroPage() {
     if (!item) return;
     handledPayment.current = paymentKey;
     setPeriodo('todos');
-    setConfirmPayment(item);
-  }, [paymentKey, finItems]);
+    if (canWriteFinance) {
+      setConfirmPayment(item);
+    } else {
+      setDetailPayment(item);
+    }
+  }, [paymentKey, finItems, canWriteFinance]);
   const closePayment = () => {
     setConfirmPayment(null);
     if (paymentKey) router.replace('/financeiro', { scroll: false });
@@ -430,13 +438,32 @@ export default function FinanceiroPage() {
 
   const actionsFor = (item: ItemFinanceiro, isPaid = false) => (
     <div className="ef-fin-actions flex items-center justify-end gap-2 whitespace-nowrap">
-      {isPaid ? <Chip tone="teal">Pago</Chip> : <Btn sm v="primary" className="btn-pill" onClick={() => setConfirmPayment(item)}>Marcar como pago</Btn>}
-      {item.origem === 'conta' && <Btn sm v="danger" icon={Trash2} title="Excluir conta" aria-label={`Excluir conta ${item.descricao}`} onClick={() => setDeletingConta(contas.find(c => c.id === item.origemId) || null)}>Excluir</Btn>}
+      {isPaid ? (
+        <Chip tone="teal">Pago</Chip>
+      ) : canWriteFinance ? (
+        <Btn sm v="primary" className="btn-pill" onClick={() => setConfirmPayment(item)}>
+          Marcar como pago
+        </Btn>
+      ) : (
+        <Chip tone="amber">Pendente</Chip>
+      )}
+      {canWriteFinance && item.origem === 'conta' && (
+        <Btn
+          sm
+          v="danger"
+          icon={Trash2}
+          title="Excluir conta"
+          aria-label={`Excluir conta ${item.descricao}`}
+          onClick={() => setDeletingConta(contas.find(c => c.id === item.origemId) || null)}
+        >
+          Excluir
+        </Btn>
+      )}
       <RowActionsMenu label={`Ações do pagamento ${item.descricao}`} actions={[
         { label: 'Ver detalhes', icon: Eye, onClick: () => setDetailPayment(item) },
-        ...(!isPaid ? [{ label: 'Editar pagamento', icon: Pencil, onClick: () => openPayEdit(item) }] : []),
-        ...(isPaid ? [{ label: 'Desfazer pagamento', icon: Undo2, onClick: () => undoPayItem(item) }] : []),
-        ...(item.origem === 'conta' ? [{ label: 'Excluir conta', icon: Trash2, danger: true, onClick: () => setDeletingConta(contas.find(c => c.id === item.origemId) || null) }] : []),
+        ...(canWriteFinance && !isPaid ? [{ label: 'Editar pagamento', icon: Pencil, onClick: () => openPayEdit(item) }] : []),
+        ...(canWriteFinance && isPaid ? [{ label: 'Desfazer pagamento', icon: Undo2, onClick: () => undoPayItem(item) }] : []),
+        ...(canWriteFinance && item.origem === 'conta' ? [{ label: 'Excluir conta', icon: Trash2, danger: true, onClick: () => setDeletingConta(contas.find(c => c.id === item.origemId) || null) }] : []),
       ]} />
     </div>
   );
@@ -459,7 +486,9 @@ export default function FinanceiroPage() {
               {periodos.map((ym) => <option key={ym} value={ym}>{monthLabel(ym)}</option>)}
             </select>
           </label>
-          <Btn v="primary" className="btn-pill" icon={Plus} onClick={() => openContaModal()}>Lançar conta a pagar</Btn>
+          {canWriteFinance && (
+            <Btn v="primary" className="btn-pill" icon={Plus} onClick={() => openContaModal()}>Lançar conta a pagar</Btn>
+          )}
         </div>
       </div>
 
@@ -625,7 +654,7 @@ export default function FinanceiroPage() {
               <div><small>Forma de pagamento</small><b>{detailPayment.forma === 'parcelado' ? `Parcela ${detailPayment.numParcela} de ${detailPayment.parcelas}` : 'À vista'}</b></div>
               {detailPayment.pagoEm && <div><small>Pago em</small><b>{formatDateBR(detailPayment.pagoEm)}</b></div>}
             </div>
-            <div className="flex flex-wrap justify-end gap-2"><Btn onClick={() => setDetailPayment(null)}>Fechar</Btn>{!detailPayment.pagoEm && <Btn v="primary" onClick={() => { setDetailPayment(null); setConfirmPayment(detailPayment); }}>Marcar como pago</Btn>}</div>
+            <div className="flex flex-wrap justify-end gap-2"><Btn onClick={() => setDetailPayment(null)}>Fechar</Btn>{canWriteFinance && !detailPayment.pagoEm && <Btn v="primary" onClick={() => { setDetailPayment(null); setConfirmPayment(detailPayment); }}>Marcar como pago</Btn>}</div>
           </div>
         </Modal>
       )}

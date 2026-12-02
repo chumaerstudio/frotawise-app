@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useState, useEffect, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
@@ -28,9 +28,19 @@ import {
   FileWarning,
   CalendarClock,
   UserRound,
+  Building2,
 } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
-import { LOGO_FROTAWISE, LOGO_FROTAWISE_ICON } from '@/services/api';
+import {
+  APP_BRAND_NAME,
+  LOGO_MANAGERWISE,
+  LOGO_MANAGERWISE_ICON,
+} from '@/assets/brand';
+import {
+  canAccessSettingsModule,
+  getDefaultHomeRoute,
+  isRouteAuthorized,
+} from '@/lib/permissions';
 import { Btn, cx, PageSkeleton } from '@/components/ui';
 import { Toast } from '@/components/ui/Toast';
 import { GlobalModals } from '@/components/forms/GlobalModals';
@@ -38,19 +48,40 @@ import { GlobalSearch } from '@/components/ui/GlobalSearch';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  return <Suspense fallback={<div className="min-h-screen flex items-center justify-center" style={{ background: '#F3F6FA', color: '#0E2240' }}>Preparando sua área de trabalho…</div>}><DashboardLayoutContent>{children}</DashboardLayoutContent></Suspense>;
+  return (
+    <Suspense
+      fallback={
+        <div
+          className="min-h-screen flex items-center justify-center"
+          style={{ background: '#F3F6FA', color: '#0E2240' }}
+        >
+          Preparando sua área de trabalho…
+        </div>
+      }
+    >
+      <DashboardLayoutContent>{children}</DashboardLayoutContent>
+    </Suspense>
+  );
 }
 
 function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const {logout, usuario} = useAuth();
+  const {
+    logout,
+    usuario,
+    capabilities,
+    carregando: authLoading,
+    autenticado,
+    revalidarSessao,
+  } = useAuth();
   const {
     company,
     theme,
     setTheme,
     toast,
+    showToast,
     dismissToast,
     pendingConfirmation,
     setPendingConfirmation,
@@ -61,7 +92,11 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     setShowFineModal,
     setShowFuelModal,
     handleExportBackup,
-    liveMode, isLoadingLiveData, hasLoadedLiveData, liveError, refreshLiveData,
+    liveMode,
+    isLoadingLiveData,
+    hasLoadedLiveData,
+    liveError,
+    refreshLiveData,
   } = useEstoquePneus();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
@@ -76,17 +111,51 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const profileRef = useRef<HTMLDivElement>(null);
   const profileButtonRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => { setMobileNavOpen(false); setProfileOpen(false); setNewOpen(false); }, [pathname, searchParams]);
+  useEffect(() => {
+    setMobileNavOpen(false);
+    setProfileOpen(false);
+    setNewOpen(false);
+  }, [pathname, searchParams]);
+
+  useEffect(() => {
+    if (liveMode) {
+      void revalidarSessao(true);
+    }
+  }, [pathname, liveMode, revalidarSessao]);
+
+  // Redirecionamento seguro quando a rota atual não é autorizada para o usuário.
+  const routeAuthorized = !liveMode || !autenticado || isRouteAuthorized(pathname, capabilities);
+  const homeHref = getDefaultHomeRoute(capabilities);
+
+  useEffect(() => {
+    if (!liveMode || authLoading || !autenticado) return;
+    if (!isRouteAuthorized(pathname, capabilities)) {
+      router.replace(getDefaultHomeRoute(capabilities));
+    }
+  }, [liveMode, authLoading, autenticado, pathname, capabilities, router]);
+
+  useEffect(() => {
+    const onDashboardRevoked = () => {
+      showToast('Seu acesso ao Dashboard foi revogado pelo administrador.', 'warning');
+      if (pathname === '/') {
+        router.replace('/veiculos');
+      }
+    };
+    window.addEventListener('frotawise:dashboard-revoked', onDashboardRevoked);
+    return () => window.removeEventListener('frotawise:dashboard-revoked', onDashboardRevoked);
+  }, [pathname, router, showToast]);
+
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setSearchOpen(value => !value);
+        setSearchOpen((value) => !value);
       }
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
+
   useEffect(() => {
     if (!profileOpen) return;
     const closeOutside = (event: PointerEvent) => {
@@ -105,6 +174,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       window.removeEventListener('keydown', closeOnEscape);
     };
   }, [profileOpen]);
+
   useEffect(() => {
     if (!mobileNavOpen) return;
     const before = document.body.style.overflow;
@@ -112,16 +182,31 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     document.body.style.overflow = 'hidden';
     mobileNavRef.current?.querySelector<HTMLElement>('.ef-mobile-close')?.focus();
     const dismiss = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setMobileNavOpen(false); return; }
+      if (event.key === 'Escape') {
+        setMobileNavOpen(false);
+        return;
+      }
       if (event.key !== 'Tab') return;
-      const focusables = Array.from(mobileNavRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]') || []).filter(el => getComputedStyle(el).visibility !== 'hidden' && el.getBoundingClientRect().width > 0);
+      const focusables = Array.from(
+        mobileNavRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]') || []
+      ).filter((el) => getComputedStyle(el).visibility !== 'hidden' && el.getBoundingClientRect().width > 0);
       if (!focusables.length) return;
-      const first = focusables[0], last = focusables[focusables.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', dismiss);
-    return () => { document.body.style.overflow = before; window.removeEventListener('keydown', dismiss); menuButton?.focus(); };
+    return () => {
+      document.body.style.overflow = before;
+      window.removeEventListener('keydown', dismiss);
+      menuButton?.focus();
+    };
   }, [mobileNavOpen]);
 
   useEffect(() => {
@@ -133,6 +218,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       // ignore
     }
   }, []);
+
   useEffect(() => {
     const change = (event: Event) => setDensity((event as CustomEvent<'comfortable' | 'compact'>).detail);
     window.addEventListener('frotawise-density-change', change);
@@ -166,159 +252,289 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   };
 
   const displayName = usuario?.nome?.trim() || 'Usuário';
-  const initials = displayName.split(/\s+/).slice(0, 2).map(part => part.charAt(0)).join('').toLocaleUpperCase('pt-BR');
-  const roleLabel = usuario?.papel === 'ADMIN' ? 'Administrador' : usuario?.papel === 'DIRETOR' ? 'Diretor' : 'Operador';
+  const initials = displayName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0))
+    .join('')
+    .toLocaleUpperCase('pt-BR');
+  const roleLabel =
+    usuario?.papel === 'ADMIN'
+      ? 'Administrador'
+      : usuario?.papel === 'DIRETOR'
+        ? 'Diretor'
+        : 'Operador';
 
-  const navItems = [
-    {
-      href: '/',
-      label: 'Dashboard',
-      sub: 'Indicadores, despesas e ordens de ação da frota',
-      icon: LayoutDashboard,
-      badge: tireAlerts.length || null,
-      group: 'Início',
-    },
-    {
-      href: '/veiculos',
-      label: 'Frota de veículos',
-      sub: 'Cadastro e acompanhamento de cada equipamento',
-      icon: Truck,
-      badge: null,
-      group: 'Operação',
-    },
-    {
-      href: '/pneus',
-      label: 'Pneus e estoque',
-      sub: 'Movimentação no chassi, almoxarifado e histórico',
-      icon: Disc,
-      badge: tireAlerts.length || null,
-      group: 'Operação',
-    },
-    {
-      href: '/custos-multas?aba=maintenances',
-      label: 'Manutenções',
-      sub: 'Serviços, preventivas e corretivas da frota',
-      icon: Wrench,
-      badge: null,
-      group: 'Controle',
-    },
-    {
-      href: '/custos-multas?aba=fines',
-      label: 'Multas',
-      sub: 'Infrações, notificações e acompanhamento',
-      icon: FileWarning,
-      badge: null,
-      group: 'Controle',
-    },
-    {
-      href: '/abastecimento',
-      label: 'Abastecimento',
-      sub: 'Lançamentos de combustível, KM e média de consumo',
-      icon: Fuel,
-      badge: null,
-      group: 'Operação',
-    },
-    {
-      href: '/viagens',
-      label: 'Viagens',
-      sub: 'KM inicial e final, itens transportados e despesas de cada viagem',
-      icon: Route,
-      badge: null,
-      group: 'Operação',
-    },
-    {
-      href: '/custos-multas?aba=fixed',
-      label: 'Custos fixos',
-      sub: 'Compromissos recorrentes por veículo',
-      icon: CalendarClock,
-      badge: null,
-      group: 'Controle',
-    },
-    {
-      href: '/financeiro',
-      label: 'Financeiro',
-      sub: 'Pagamentos a vencer, vencidos e pagos por categoria',
-      icon: DollarSign,
-      badge: null,
-      group: 'Controle',
-    },
-    {
-      href: '/usuarios',
-      label: 'Usuários e acesso',
-      sub: 'Gestão de contas, permissões e senhas',
-      icon: Users,
-      badge: null,
-      group: 'Administração',
-    },
-    {
-      href: '/malha-pneus',
-      label: 'Configurações e malha',
-      sub: 'Empresa, regras de alerta por modelo e cópia de segurança',
-      icon: Database,
-      badge: null,
-      group: 'Administração',
-    },
-  ];
+  const canSeeSettings = canAccessSettingsModule(capabilities);
+  const settingsNavLabel = capabilities.canViewCompanySettings
+    ? 'Configurações e malha'
+    : 'Malha e regras';
+  const settingsNavSub = capabilities.canViewCompanySettings
+    ? 'Empresa, centros de custo, regras de pneus e preventivas'
+    : 'Centros de custo, regras de pneus, preventivas e importação';
 
-  const activeHref = pathname === '/custos-multas'
-    ? `/custos-multas?aba=${searchParams.get('aba') || 'maintenances'}`
-    : pathname;
-  const activeNav = navItems.find((n) => n.href === activeHref) || navItems.find(n => n.href.split('?')[0] === pathname) || { label: pathname === '/minha-conta' ? 'Minha conta' : 'Dashboard', sub: pathname === '/minha-conta' ? 'Seus dados e preferências de acesso' : '', href: '/', group: 'Início' };
-  const primaryActions: Record<string, { label: string; action: () => void }> = {
-    '/veiculos': { label: 'Cadastrar veículo', action: () => setShowVehicleModal(true) },
-    '/pneus': { label: 'Cadastrar pneu', action: () => setShowTireModal(true) },
-    '/abastecimento': { label: 'Registrar abastecimento', action: () => setShowFuelModal(true) },
-    '/custos-multas?aba=maintenances': { label: 'Lançar manutenção', action: () => setShowMaintenanceModal(true) },
-    '/custos-multas?aba=fines': { label: 'Lançar multa', action: () => setShowFineModal(true) },
+  const navItems = useMemo(
+    () =>
+      [
+        {
+          href: '/',
+          label: 'Dashboard',
+          sub: 'Indicadores consolidados, alertas e painel personalizável',
+          icon: LayoutDashboard,
+          badge: tireAlerts.length || null,
+          group: 'Início' as const,
+          allowed: capabilities.canAccessDashboard,
+        },
+        {
+          href: '/veiculos',
+          label: 'Frota de veículos',
+          sub: 'Cadastro e acompanhamento de cada equipamento',
+          icon: Truck,
+          badge: null,
+          group: 'Operação' as const,
+          allowed: true,
+        },
+        {
+          href: '/pneus',
+          label: 'Pneus e estoque',
+          sub: 'Movimentação no chassi, almoxarifado e histórico',
+          icon: Disc,
+          badge: tireAlerts.length || null,
+          group: 'Operação' as const,
+          allowed: true,
+        },
+        {
+          href: '/abastecimento',
+          label: 'Abastecimento',
+          sub: 'Lançamentos de combustível, KM e média de consumo',
+          icon: Fuel,
+          badge: null,
+          group: 'Operação' as const,
+          allowed: true,
+        },
+        {
+          href: '/viagens',
+          label: 'Viagens',
+          sub: 'KM inicial e final, itens transportados e despesas de cada viagem',
+          icon: Route,
+          badge: null,
+          group: 'Operação' as const,
+          allowed: true,
+        },
+        {
+          href: '/custos-multas?aba=maintenances',
+          label: 'Manutenções',
+          sub: 'Serviços, preventivas e corretivas da frota',
+          icon: Wrench,
+          badge: null,
+          group: 'Controle' as const,
+          allowed: true,
+        },
+        {
+          href: '/custos-multas?aba=fines',
+          label: 'Multas',
+          sub: 'Infrações, notificações e acompanhamento',
+          icon: FileWarning,
+          badge: null,
+          group: 'Controle' as const,
+          allowed: true,
+        },
+        {
+          href: '/custos-multas?aba=fixed',
+          label: 'Custos fixos',
+          sub: 'Compromissos recorrentes por veículo',
+          icon: CalendarClock,
+          badge: null,
+          group: 'Controle' as const,
+          allowed: true,
+        },
+        {
+          href: '/financeiro',
+          label: 'Financeiro',
+          sub: 'Pagamentos a vencer, vencidos e pagos por categoria',
+          icon: DollarSign,
+          badge: null,
+          group: 'Controle' as const,
+          allowed: true,
+        },
+        {
+          href: '/usuarios',
+          label: 'Usuários e acesso',
+          sub: 'Gestão de contas, permissões e senhas',
+          icon: Users,
+          badge: null,
+          group: 'Administração' as const,
+          allowed: capabilities.canManageUsers,
+        },
+        {
+          href: '/malha-pneus',
+          label: settingsNavLabel,
+          sub: settingsNavSub,
+          icon: Database,
+          badge: null,
+          group: (capabilities.canViewCompanySettings ? 'Administração' : 'Controle') as
+            | 'Administração'
+            | 'Controle',
+          allowed: canSeeSettings,
+        },
+      ].filter((item) => item.allowed),
+    [
+      tireAlerts.length,
+      capabilities.canAccessDashboard,
+      capabilities.canManageUsers,
+      capabilities.canViewCompanySettings,
+      canSeeSettings,
+      settingsNavLabel,
+      settingsNavSub,
+    ]
+  );
+
+  const visibleGroups = useMemo(
+    () =>
+      (['Início', 'Operação', 'Controle', 'Administração'] as const).filter((group) =>
+        navItems.some((item) => item.group === group)
+      ),
+    [navItems]
+  );
+
+  const activeHref =
+    pathname === '/custos-multas'
+      ? `/custos-multas?aba=${searchParams.get('aba') || 'maintenances'}`
+      : pathname;
+  const activeNav =
+    navItems.find((n) => n.href === activeHref) ||
+    navItems.find((n) => n.href.split('?')[0] === pathname) || {
+      label: pathname === '/minha-conta' ? 'Minha conta' : APP_BRAND_NAME,
+      sub: pathname === '/minha-conta' ? 'Seus dados e preferências de acesso' : '',
+      href: homeHref,
+      group: 'Operação',
+    };
+
+  const primaryActions: Record<string, { label: string; action: () => void; allowed: boolean }> = {
+    '/veiculos': {
+      label: 'Cadastrar veículo',
+      action: () => setShowVehicleModal(true),
+      allowed: capabilities.canManageVehicles,
+    },
+    '/pneus': {
+      label: 'Cadastrar pneu',
+      action: () => setShowTireModal(true),
+      allowed: capabilities.canManageTires,
+    },
+    '/abastecimento': {
+      label: 'Registrar abastecimento',
+      action: () => setShowFuelModal(true),
+      allowed: capabilities.canManageFuelings,
+    },
+    '/custos-multas?aba=maintenances': {
+      label: 'Lançar manutenção',
+      action: () => setShowMaintenanceModal(true),
+      allowed: capabilities.canManageMaintenances,
+    },
+    '/custos-multas?aba=fines': {
+      label: 'Lançar multa',
+      action: () => setShowFineModal(true),
+      allowed: capabilities.canManageFines,
+    },
   };
-  const primaryAction = primaryActions[activeHref];
+  const candidatePrimary = primaryActions[activeHref];
+  const primaryAction = candidatePrimary?.allowed ? candidatePrimary : null;
+
+  const dashboardQuickCreates = [
+    {
+      title: 'Veículo',
+      onClick: () => setShowVehicleModal(true),
+      allowed: capabilities.canManageVehicles,
+    },
+    {
+      title: 'Pneu',
+      onClick: () => setShowTireModal(true),
+      allowed: capabilities.canManageTires,
+    },
+    {
+      title: 'Manutenção',
+      onClick: () => setShowMaintenanceModal(true),
+      allowed: capabilities.canManageMaintenances,
+    },
+    {
+      title: 'Abastecimento',
+      onClick: () => setShowFuelModal(true),
+      allowed: capabilities.canManageFuelings,
+    },
+  ].filter((a) => a.allowed);
+
+  const companyDisplayName =
+    usuario?.nomeEmpresa ||
+    (company.nomeEmpresa &&
+    company.nomeEmpresa !== 'Carregando empresa...' &&
+    company.nomeEmpresa !== 'Sem sessão'
+      ? company.nomeEmpresa
+      : '');
+  const showFullBrand = !sidebarCollapsed || mobileNavOpen;
 
   return (
     <div className="ef ef-shell" data-theme={theme} data-density={density}>
-      {toast && <Toast key={toast.k} variant={toast.type} message={toast.message} onClose={() => dismissToast(toast.k)} />}
-      {mobileNavOpen && <button type="button" className="ef-mobile-backdrop" aria-label="Fechar menu" onClick={() => setMobileNavOpen(false)} />}
+      {toast && (
+        <Toast
+          key={toast.k}
+          variant={toast.type}
+          message={toast.message}
+          onClose={() => dismissToast(toast.k)}
+        />
+      )}
+      {mobileNavOpen && (
+        <button
+          type="button"
+          className="ef-mobile-backdrop"
+          aria-label="Fechar menu"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
 
-      <aside ref={mobileNavRef} id="frotawise-sidebar" role={mobileNavOpen ? 'dialog' : undefined} aria-modal={mobileNavOpen ? true : undefined} aria-label={mobileNavOpen ? 'Menu principal' : undefined} className={cx('ef-side', sidebarCollapsed && 'ef-side-collapsed', mobileNavOpen && 'ef-side-mobile-open')}>
+      <aside
+        ref={mobileNavRef}
+        id="frotawise-sidebar"
+        role={mobileNavOpen ? 'dialog' : undefined}
+        aria-modal={mobileNavOpen ? true : undefined}
+        aria-label={mobileNavOpen ? 'Menu principal' : undefined}
+        className={cx(
+          'ef-side',
+          sidebarCollapsed && 'ef-side-collapsed',
+          mobileNavOpen && 'ef-side-mobile-open'
+        )}
+      >
+        {/* Identidade oficial ManagerWise: altura fixa estável e transição suave entre marca completa e símbolo M */}
         <div
           className={cx(
-            'pt-5 pb-4 flex items-center',
-            sidebarCollapsed ? 'px-2 flex-col gap-3 justify-center' : 'px-4 justify-between gap-2'
+            'ef-side-brand',
+            sidebarCollapsed && !mobileNavOpen && 'is-collapsed'
           )}
-          style={{ borderBottom: '1px solid rgba(255,255,255,.07)' }}
         >
           <Link
-            href="/"
+            href={homeHref}
             onClick={() => setMobileNavOpen(false)}
-            title="Voltar para a página inicial (Dashboard)"
-            className="inline-flex items-center focus:outline-none transition-transform hover:scale-[1.02]"
+            title={
+              capabilities.canAccessDashboard
+                ? `${APP_BRAND_NAME} — Voltar ao Dashboard`
+                : `${APP_BRAND_NAME} — Ir para Frota de veículos`
+            }
+            className="ef-brand-link"
           >
-            {company.logoUrl ? (
-              <div className="inline-flex rounded-xl bg-white p-1.5">
-                <img
-                  src={company.logoUrl}
-                  alt="Logo da empresa"
-                  className={cx('object-contain', sidebarCollapsed ? 'h-8 w-8' : 'h-10 w-auto')}
-                />
-              </div>
-            ) : sidebarCollapsed ? (
-              <img
-                src={LOGO_FROTAWISE_ICON}
-                alt="FrotaWise"
-                draggable={false}
-                className="block h-10 w-10 object-contain ef-fade"
-              />
-            ) : (
-              <img
-                src={LOGO_FROTAWISE}
-                alt="FrotaWise"
-                draggable={false}
-                className="block h-auto ef-fade"
-                style={{ width: 170 }}
-              />
-            )}
+            <img
+              src={LOGO_MANAGERWISE}
+              alt={APP_BRAND_NAME}
+              draggable={false}
+              className={cx('ef-brand-full', showFullBrand ? 'is-visible' : 'is-hidden')}
+            />
+            <img
+              src={LOGO_MANAGERWISE_ICON}
+              alt={APP_BRAND_NAME}
+              draggable={false}
+              className={cx('ef-brand-solo', !showFullBrand ? 'is-visible' : 'is-hidden')}
+            />
           </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="ef-brand-controls">
             <button
               type="button"
               onClick={toggleSidebar}
@@ -328,64 +544,108 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
             >
               {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
             </button>
-            <button type="button" className="ef-mobile-close" aria-label="Fechar menu" onClick={() => setMobileNavOpen(false)}>
+            <button
+              type="button"
+              className="ef-mobile-close"
+              aria-label="Fechar menu"
+              onClick={() => setMobileNavOpen(false)}
+            >
               <X size={20} />
             </button>
           </div>
         </div>
 
+        {/* Identificação visual da transportadora (preserva logo personalizada em área separada) */}
+        {(companyDisplayName || company.logoUrl) && (
+          <div
+            className={cx(
+              'ef-side-company',
+              sidebarCollapsed && !mobileNavOpen && 'is-collapsed'
+            )}
+            title={companyDisplayName || 'Transportadora'}
+          >
+            <div className="ef-side-company-mark">
+              {company.logoUrl ? (
+                <img
+                  src={company.logoUrl}
+                  alt={companyDisplayName ? `Logo de ${companyDisplayName}` : 'Logo da transportadora'}
+                  className="h-full w-full object-contain"
+                />
+              ) : (
+                <Building2 size={15} aria-hidden="true" />
+              )}
+            </div>
+            {showFullBrand && (
+              <div className="ef-side-company-copy">
+                <span>Empresa</span>
+                <b>{companyDisplayName || 'Transportadora'}</b>
+              </div>
+            )}
+          </div>
+        )}
+
         <nav className="ef-nav" aria-label="Navegação principal">
-          {(['Início', 'Operação', 'Controle', 'Administração'] as const).map((group) => <div className="ef-nav-section" key={group}>
-            <span className="ef-nav-group-title">{group}</span>
-            {navItems.filter(item => item.group === group).map((item) => {
-            const Icon = item.icon;
-            const isOn = activeHref === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMobileNavOpen(false)}
-                title={sidebarCollapsed ? item.label : undefined}
-                aria-current={isOn ? 'page' : undefined}
-                className={cx('nav', isOn && 'nav-on')}
-              >
-                <span className="flex items-center gap-3">
-                  <Icon size={19} className="shrink-0" />
-                  <span className="ef-nav-label">{item.label}</span>
-                </span>
-                {item.badge &&
-                  (sidebarCollapsed ? (
-                    <span className="mono ef-nav-badge-mini">{item.badge}</span>
-                  ) : (
-                    <span
-                      className="mono ef-t11 font-bold px-2 ef-py0_5 rounded-full"
-                      style={{ background: 'var(--brand)', color: '#06213F' }}
+          {visibleGroups.map((group) => (
+            <div className="ef-nav-section" key={group}>
+              <span className="ef-nav-group-title">{group}</span>
+              {navItems
+                .filter((item) => item.group === group)
+                .map((item) => {
+                  const Icon = item.icon;
+                  const isOn = activeHref === item.href;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setMobileNavOpen(false)}
+                      title={sidebarCollapsed && !mobileNavOpen ? item.label : undefined}
+                      aria-current={isOn ? 'page' : undefined}
+                      className={cx('nav', isOn && 'nav-on')}
                     >
-                      {item.badge}
-                    </span>
-                  ))}
-              </Link>
-            );
-          })}</div>)}
+                      <span className="flex items-center gap-3">
+                        <Icon size={19} className="shrink-0" />
+                        <span className="ef-nav-label">{item.label}</span>
+                      </span>
+                      {item.badge &&
+                        (sidebarCollapsed && !mobileNavOpen ? (
+                          <span className="mono ef-nav-badge-mini">{item.badge}</span>
+                        ) : (
+                          <span
+                            className="mono ef-t11 font-bold px-2 ef-py0_5 rounded-full"
+                            style={{ background: 'var(--brand)', color: '#06213F' }}
+                          >
+                            {item.badge}
+                          </span>
+                        ))}
+                    </Link>
+                  );
+                })}
+            </div>
+          ))}
         </nav>
 
         <div className="ef-side-foot">
-          <button
-            onClick={handleExportBackup}
-            title={sidebarCollapsed ? 'Baixar backup' : undefined}
-            className="btn w-full"
-            style={{
-              background: 'rgba(255,255,255,.08)',
-              color: '#fff',
-              padding: sidebarCollapsed ? '10px 0' : undefined,
-            }}
-          >
-            <Download size={16} color="#18B389" className="shrink-0" />
-            {!sidebarCollapsed && <span>Baixar backup</span>}
-          </button>
-          {!sidebarCollapsed && (
-            <div className="ef-t11_5 mt-3 text-center" style={{ color: '#7F93B3', letterSpacing: '.035em' }}>
-              © {new Date().getFullYear()} FrotaWise
+          {capabilities.canExportData && (
+            <button
+              onClick={handleExportBackup}
+              title={sidebarCollapsed && !mobileNavOpen ? 'Baixar backup' : undefined}
+              className="btn w-full"
+              style={{
+                background: 'rgba(255,255,255,.08)',
+                color: '#fff',
+                padding: sidebarCollapsed && !mobileNavOpen ? '10px 0' : undefined,
+              }}
+            >
+              <Download size={16} color="#18B389" className="shrink-0" />
+              {showFullBrand && <span>Baixar backup</span>}
+            </button>
+          )}
+          {showFullBrand && (
+            <div
+              className={cx('ef-t11_5 text-center', capabilities.canExportData && 'mt-3')}
+              style={{ color: '#7F93B3', letterSpacing: '.035em' }}
+            >
+              © {new Date().getFullYear()} {APP_BRAND_NAME}
             </div>
           )}
         </div>
@@ -411,7 +671,15 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
             }}
           />
           <div className="flex items-center gap-3 min-w-0">
-            <button ref={openMenuButtonRef} type="button" className="ef-mobile-menu icon-btn" aria-label="Abrir menu" aria-expanded={mobileNavOpen} aria-controls="frotawise-sidebar" onClick={() => setMobileNavOpen(true)}>
+            <button
+              ref={openMenuButtonRef}
+              type="button"
+              className="ef-mobile-menu icon-btn"
+              aria-label="Abrir menu"
+              aria-expanded={mobileNavOpen}
+              aria-controls="frotawise-sidebar"
+              onClick={() => setMobileNavOpen(true)}
+            >
               <Menu size={22} />
             </button>
             <div className="min-w-0">
@@ -420,18 +688,46 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
           </div>
           <div className="ef-header-tools">
             <div className="ef-header-actions" aria-label="Ações rápidas">
-              <button type="button" className="ef-header-search" onClick={() => setSearchOpen(true)} aria-label="Buscar na frota"><Search size={17} /><span>Buscar na frota</span><kbd>Ctrl K</kbd></button>
-              {primaryAction ? <Btn v="primary" icon={Plus} onClick={primaryAction.action}>{primaryAction.label}</Btn> : pathname === '/' ? (
+              <button
+                type="button"
+                className="ef-header-search"
+                onClick={() => setSearchOpen(true)}
+                aria-label="Buscar na frota"
+              >
+                <Search size={17} />
+                <span>Buscar na frota</span>
+                <kbd>Ctrl K</kbd>
+              </button>
+              {primaryAction ? (
+                <Btn v="primary" icon={Plus} onClick={primaryAction.action}>
+                  {primaryAction.label}
+                </Btn>
+              ) : pathname === '/' && dashboardQuickCreates.length > 0 ? (
                 <div className="ef-new-wrap">
-                  <Btn v="primary" icon={Plus} aria-expanded={newOpen} onClick={() => setNewOpen(v => !v)}>Novo <ChevronDown size={14}/></Btn>
-                  {newOpen && <div className="ef-new-menu ef-pop">
-                    {[
-                      { title: 'Veículo', onClick: () => setShowVehicleModal(true) },
-                      { title: 'Pneu', onClick: () => setShowTireModal(true) },
-                      { title: 'Manutenção', onClick: () => setShowMaintenanceModal(true) },
-                      { title: 'Abastecimento', onClick: () => setShowFuelModal(true) },
-                    ].map(action => <button key={action.title} type="button" onClick={() => { setNewOpen(false); action.onClick(); }}>{action.title}</button>)}
-                  </div>}
+                  <Btn
+                    v="primary"
+                    icon={Plus}
+                    aria-expanded={newOpen}
+                    onClick={() => setNewOpen((v) => !v)}
+                  >
+                    Novo <ChevronDown size={14} />
+                  </Btn>
+                  {newOpen && (
+                    <div className="ef-new-menu ef-pop">
+                      {dashboardQuickCreates.map((action) => (
+                        <button
+                          key={action.title}
+                          type="button"
+                          onClick={() => {
+                            setNewOpen(false);
+                            action.onClick();
+                          }}
+                        >
+                          {action.title}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : null}
             </div>
@@ -453,25 +749,59 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                     aria-expanded={profileOpen}
                     aria-controls="frotawise-profile-menu"
                     aria-label={`Abrir perfil de ${displayName}`}
-                    onClick={() => setProfileOpen(open => !open)}
+                    onClick={() => setProfileOpen((open) => !open)}
                   >
-                    <span className="ef-profile-avatar" aria-hidden="true">{initials}</span>
-                    <span className="ef-profile-identity"><b>{displayName.split(' ')[0]}</b><small>{roleLabel}</small></span>
-                    <ChevronDown size={15} className={cx('ef-profile-chevron', profileOpen && 'is-open')} aria-hidden="true" />
+                    <span className="ef-profile-avatar" aria-hidden="true">
+                      {initials}
+                    </span>
+                    <span className="ef-profile-identity">
+                      <b>{displayName.split(' ')[0]}</b>
+                      <small>{roleLabel}</small>
+                    </span>
+                    <ChevronDown
+                      size={15}
+                      className={cx('ef-profile-chevron', profileOpen && 'is-open')}
+                      aria-hidden="true"
+                    />
                   </button>
                   {profileOpen && (
-                    <div id="frotawise-profile-menu" className="ef-profile-menu ef-pop" role="dialog" aria-label="Meu perfil">
+                    <div
+                      id="frotawise-profile-menu"
+                      className="ef-profile-menu ef-pop"
+                      role="dialog"
+                      aria-label="Meu perfil"
+                    >
                       <div className="ef-profile-menu-head">
-                        <span className="ef-profile-avatar ef-profile-avatar-large" aria-hidden="true">{initials}</span>
+                        <span className="ef-profile-avatar ef-profile-avatar-large" aria-hidden="true">
+                          {initials}
+                        </span>
                         <div className="min-w-0">
                           <b className="ef-profile-full-name">{displayName}</b>
                           <span className="ef-profile-email">{usuario.email}</span>
                         </div>
                       </div>
-                      <div className="ef-profile-menu-info"><span>Perfil de acesso</span><b>{roleLabel}</b></div>
+                      <div className="ef-profile-menu-info">
+                        <span>Perfil de acesso</span>
+                        <b>{roleLabel}</b>
+                      </div>
                       <div className="ef-profile-menu-footer">
-                        <Link href="/minha-conta" className="ef-profile-account-link" onClick={() => setProfileOpen(false)}><UserRound size={16}/> Minha conta</Link>
-                        <Btn type="button" className="ef-profile-logout w-full" icon={LogOut} loading={loggingOut} loadingLabel="Saindo…" onClick={handleLogout}>Sair da conta</Btn>
+                        <Link
+                          href="/minha-conta"
+                          className="ef-profile-account-link"
+                          onClick={() => setProfileOpen(false)}
+                        >
+                          <UserRound size={16} /> Minha conta
+                        </Link>
+                        <Btn
+                          type="button"
+                          className="ef-profile-logout w-full"
+                          icon={LogOut}
+                          loading={loggingOut}
+                          loadingLabel="Saindo…"
+                          onClick={handleLogout}
+                        >
+                          Sair da conta
+                        </Btn>
                       </div>
                     </div>
                   )}
@@ -482,23 +812,60 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="ef-content p-6 flex-1">
-          {liveMode && hasLoadedLiveData && isLoadingLiveData && <div role="status" className="ef-refresh-notice mb-4"><span className="ef-spin ef-refresh-ring" />Atualizando informações…</div>}
-          {liveMode && liveError && <div role="alert" className="card p-5 mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div><strong>Não conseguimos atualizar as informações.</strong><p className="ef-t13 mt-1" style={{color:'var(--ink2)'}}>{liveError}</p></div>
-            <Btn onClick={() => refreshLiveData().catch(() => {})} loading={isLoadingLiveData} loadingLabel="Tentando novamente…">Tentar novamente</Btn>
-          </div>}
-          <p className="ef-t13_5 mb-5" style={{ color: 'var(--ink2)' }}>
-            {activeNav.sub}
-          </p>
+          {liveMode && hasLoadedLiveData && isLoadingLiveData && (
+            <div role="status" className="ef-refresh-notice mb-4">
+              <span className="ef-spin ef-refresh-ring" />
+              Atualizando informações…
+            </div>
+          )}
+          {liveMode && liveError && (
+            <div
+              role="alert"
+              className="card p-5 mb-4 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div>
+                <strong>Não conseguimos atualizar as informações.</strong>
+                <p className="ef-t13 mt-1" style={{ color: 'var(--ink2)' }}>
+                  {liveError}
+                </p>
+              </div>
+              <Btn
+                onClick={() => refreshLiveData().catch(() => {})}
+                loading={isLoadingLiveData}
+                loadingLabel="Tentando novamente…"
+              >
+                Tentar novamente
+              </Btn>
+            </div>
+          )}
+          {activeNav.sub && (
+            <p className="ef-t13_5 mb-5" style={{ color: 'var(--ink2)' }}>
+              {activeNav.sub}
+            </p>
+          )}
           <div key={pathname} className="ef-rise">
-            {liveMode && !hasLoadedLiveData ? (!liveError ? <PageSkeleton /> : null) : children}
+            {liveMode && (authLoading || !routeAuthorized) ? (
+              <PageSkeleton label="Verificando permissões de acesso…" />
+            ) : liveMode && !hasLoadedLiveData ? (
+              !liveError ? <PageSkeleton /> : null
+            ) : (
+              children
+            )}
           </div>
         </main>
       </div>
 
-      {(!liveMode || hasLoadedLiveData) && <GlobalModals />}
+      {(!liveMode || (hasLoadedLiveData && !authLoading)) && <GlobalModals />}
       <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
-      {pendingConfirmation && <ConfirmDialog title={pendingConfirmation.title} description={pendingConfirmation.description} confirmLabel={pendingConfirmation.confirmLabel} onConfirm={pendingConfirmation.action} onCancel={() => setPendingConfirmation(null)} />}
+      {pendingConfirmation && (
+        <ConfirmDialog
+          title={pendingConfirmation.title}
+          description={pendingConfirmation.description}
+          confirmLabel={pendingConfirmation.confirmLabel}
+          onConfirm={pendingConfirmation.action}
+          onCancel={() => setPendingConfirmation(null)}
+        />
+      )}
     </div>
   );
 }

@@ -9,15 +9,27 @@ import type {
 } from './frotawise';
 
 export interface UserCapabilities {
+  canAccessDashboard: boolean;
+  canCustomizeDashboard: boolean;
   canManageVehicles: boolean;
   canManageTires: boolean;
   canManageMalha: boolean;
+  canManageTireRules: boolean;
   canManagePreventiveRules: boolean;
   canManageFuelings: boolean;
   canManageMaintenances: boolean;
   canManageFines: boolean;
+  canManageTrips: boolean;
+  canManageFixedCosts: boolean;
+  canManageFinance: boolean;
+  canManageCostCenters: boolean;
+  canViewCompanySettings: boolean;
+  canManageCompanySettings: boolean;
+  canManageUsers: boolean;
+  canManagePermissions: boolean;
   canImportData: boolean;
   canExportData: boolean;
+  canManageOwnAccount: boolean;
 }
 
 export interface AuthenticatedUserDTO {
@@ -27,6 +39,8 @@ export interface AuthenticatedUserDTO {
   papel: PapelUsuario;
   tenantId: string;
   nomeEmpresa: string;
+  dashboardAccess?: boolean;
+  canAccessDashboard?: boolean;
   limiteVeiculos?: number | null;
   limiteVeiculosEmpresa?: number | null;
   veiculosCadastrados?: number;

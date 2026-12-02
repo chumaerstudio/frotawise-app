@@ -16,6 +16,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
+import { useAuth } from '@/hooks/useAuth';
 import { formatNumber, today } from '@/services/api';
 import { registrarMovimentacao } from '@/services/pneuKmService';
 import { getTireLimits, getTireRecapStyle, getTireRecapLegend } from '@/services/pneusService';
@@ -44,6 +45,9 @@ export default function PneusHubPage() {
     setTires, fuelings, maintenances, trips, syncOdometers, showToast,
     liveMode, runLiveMutation,
   } = useEstoquePneus();
+
+  const { capabilities } = useAuth();
+  const canWriteTires = !liveMode || capabilities.canManageTires;
 
   const [tireHubSubTab, setTireHubSubTab] = useState<'chassis' | 'stock' | 'all'>('chassis');
   const [chassisEquipSearch, setChassisEquipSearch] = useState('');
@@ -82,7 +86,7 @@ export default function PneusHubPage() {
   const dropTire = () => (draggedTireId ? tires.find((t) => t.id === draggedTireId) : null);
 
   const beginTireSwap = (sourceId: string, targetId: string) => {
-    if (!activeVehicle || sourceId === targetId) return;
+    if (!canWriteTires || !activeVehicle || sourceId === targetId) return;
     const source = tires.find((t) => t.id === sourceId);
     const target = tires.find((t) => t.id === targetId);
     if (!source || !target) return;
@@ -170,15 +174,19 @@ export default function PneusHubPage() {
           key={slot.code}
           variant="chassis"
           t={mt}
-          selected={selectedTireForActionId === mt.id}
-          onSelect={(id) => setSelectedTireForActionId((p) => (p === id ? null : id))}
+          selected={canWriteTires && selectedTireForActionId === mt.id}
+          onSelect={(id) => {
+            if (!canWriteTires) { setHistoryModalTire(mt); return; }
+            setSelectedTireForActionId((p) => (p === id ? null : id));
+          }}
           onDragStartTire={(id) => {
+            if (!canWriteTires) return;
             setDraggedTireId(id);
             setSelectedTireForActionId(id);
           }}
           onDragEndTire={() => setDraggedTireId(null)}
-          onDropTire={beginTireSwap}
-          draggedTireId={draggedTireId}
+          onDropTire={canWriteTires ? beginTireSwap : undefined}
+          draggedTireId={canWriteTires ? draggedTireId : null}
         />
       );
     }
@@ -186,16 +194,18 @@ export default function PneusHubPage() {
       <button
         type="button"
         key={slot.code}
-        className={cx('slot', armed && 'slot-armed')}
-        title={`Posição vaga: ${slot.label}${sel ? '. Clique para montar o pneu selecionado.' : ''}`}
-        aria-label={`Posição vaga: ${slot.label}${sel ? '. Montar pneu selecionado.' : ''}`}
-        onDragOver={(e) => e.preventDefault()}
+        className={cx('slot', canWriteTires && armed && 'slot-armed')}
+        disabled={!canWriteTires}
+        title={`Posição vaga: ${slot.label}${canWriteTires && sel ? '. Clique para montar o pneu selecionado.' : ''}`}
+        aria-label={`Posição vaga: ${slot.label}${canWriteTires && sel ? '. Montar pneu selecionado.' : ''}`}
+        onDragOver={(e) => { if (canWriteTires) e.preventDefault(); }}
         onDrop={() => {
+          if (!canWriteTires) return;
           const d = dropTire();
           if (d && activeVehicle) openTireOperationModal(d, 'Mount', activeVehicle.id, slot.code);
         }}
         onClick={() => {
-          if (sel && activeVehicle)
+          if (canWriteTires && sel && activeVehicle)
             openTireOperationModal(sel, 'Mount', activeVehicle.id, slot.code);
         }}
       >
@@ -326,7 +336,7 @@ export default function PneusHubPage() {
               </div>
             </div>
 
-            {sel && (
+            {canWriteTires && sel && (
               <div className="ef-tire-active-bar" aria-live="polite">
                 <div className="min-w-0"><b>Pneu #{sel.fogo} selecionado</b><span>Clique em uma posição livre no chassi ou arraste o pneu até ela.</span></div>
                 <div className="ef-tire-active-actions">
@@ -350,7 +360,7 @@ export default function PneusHubPage() {
 
               <div className="ef-chassis-side">
                 <div className="ef-tire-stock-tray">
-                  <div className="ef-tire-stock-title"><div><b>Pneus disponíveis para montagem</b><p>Selecione um pneu e depois uma posição no chassi. Você também pode arrastar.</p></div><div className="flex items-center gap-2 shrink-0">{sel && <RowActionsMenu label={`Ações do pneu ${sel.fogo}`} actions={
+                  <div className="ef-tire-stock-title"><div><b>Pneus disponíveis para montagem</b><p>{canWriteTires ? 'Selecione um pneu e depois uma posição no chassi. Você também pode arrastar.' : 'Visualização dos pneus disponíveis no almoxarifado. Toque em um pneu para consultar o histórico.'}</p></div><div className="flex items-center gap-2 shrink-0">{canWriteTires && sel && <RowActionsMenu label={`Ações do pneu ${sel.fogo}`} actions={
                     sel.classificacao === 'Recapar'
                       ? [
                           { label: 'Concluir recapagem', icon: CheckCircle2, onClick: () => handleCompleteRecap(sel) },
@@ -364,9 +374,9 @@ export default function PneusHubPage() {
                   } />}<Chip tone="gray">{unmounted.length} disponíveis</Chip></div></div>
                   <div className="ef-tire-stock-strip">
                     {unmounted.length === 0 ? <span className="ef-t12" style={{ color: 'var(--mute)' }}>Nenhum pneu disponível com os filtros atuais.</span> : unmounted.map(t => (
-                      <TireChip key={t.id} t={t} selected={selectedTireForActionId === t.id}
-                        onSelect={id => setSelectedTireForActionId(previous => previous === id ? null : id)}
-                        onDragStartTire={id => { setDraggedTireId(id); setSelectedTireForActionId(id); }}
+                      <TireChip key={t.id} t={t} selected={canWriteTires && selectedTireForActionId === t.id}
+                        onSelect={id => { if (!canWriteTires) { setHistoryModalTire(t); return; } setSelectedTireForActionId(previous => previous === id ? null : id); }}
+                        onDragStartTire={id => { if (!canWriteTires) return; setDraggedTireId(id); setSelectedTireForActionId(id); }}
                         onDragEndTire={() => setDraggedTireId(null)} />
                     ))}
                   </div>
@@ -383,25 +393,27 @@ export default function PneusHubPage() {
                   <span key={cycle.label} className="flex items-center gap-2"><i className="ef-w3_5 ef-h3_5 rounded inline-block" style={{ background: cycle.c }} />{cycle.label}</span>
                 ))}
               </div>
-              <div
-                className="drop p-4 flex flex-wrap items-center justify-between gap-2 cursor-pointer"
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={() => {
-                  const d = dropTire();
-                  if (d) openTireOperationModal(d, 'Estocar');
-                }}
-                onClick={() => {
-                  if (sel && sel.veiculoAtualId) openTireOperationModal(sel, 'Estocar');
-                }}
-              >
-                <span className="ef-t13">
-                  <b>Solte aqui para reservar.</b> Arraste um pneu do chassi para enviá-lo ao
-                  almoxarifado.
-                </span>
-                <span className="ef-t13 font-semibold" style={{ color: 'var(--teal)' }}>
-                  Enviar ao almoxarifado
-                </span>
-              </div>
+              {canWriteTires && (
+                <div
+                  className="drop p-4 flex flex-wrap items-center justify-between gap-2 cursor-pointer"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => {
+                    const d = dropTire();
+                    if (d) openTireOperationModal(d, 'Estocar');
+                  }}
+                  onClick={() => {
+                    if (sel && sel.veiculoAtualId) openTireOperationModal(sel, 'Estocar');
+                  }}
+                >
+                  <span className="ef-t13">
+                    <b>Solte aqui para reservar.</b> Arraste um pneu do chassi para enviá-lo ao
+                    almoxarifado.
+                  </span>
+                  <span className="ef-t13 font-semibold" style={{ color: 'var(--teal)' }}>
+                    Enviar ao almoxarifado
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -468,7 +480,7 @@ export default function PneusHubPage() {
                     <th>Local</th>
                     <th className="ef-tr">KM</th>
                     <th className="ef-tc">Histórico</th>
-                    <th className="ef-tr">Ações</th>
+                    {canWriteTires && <th className="ef-tr">Ações</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -505,36 +517,38 @@ export default function PneusHubPage() {
                             Movimentações
                           </button>
                         </td>
-                        <td className="text-right whitespace-nowrap ef-sx15">
-                          <Btn
-                            sm
-                            v="primary"
-                            onClick={() => {
-                              setSelectedTireForActionId(t.id);
-                              setTireHubSubTab('chassis');
-                            }}
-                          >
-                            Montar
-                          </Btn>
-                          {t.classificacao === 'Recapar' ? (
-                            <Btn sm v="soft" onClick={() => handleCompleteRecap(t)}>
-                              Concluir recape
+                        {canWriteTires && (
+                          <td className="text-right whitespace-nowrap ef-sx15">
+                            <Btn
+                              sm
+                              v="primary"
+                              onClick={() => {
+                                setSelectedTireForActionId(t.id);
+                                setTireHubSubTab('chassis');
+                              }}
+                            >
+                              Montar
                             </Btn>
-                          ) : (
-                            <Btn sm onClick={() => openTireOperationModal(t, 'Recapar')}>
-                              Recapar
+                            {t.classificacao === 'Recapar' ? (
+                              <Btn sm v="soft" onClick={() => handleCompleteRecap(t)}>
+                                Concluir recape
+                              </Btn>
+                            ) : (
+                              <Btn sm onClick={() => openTireOperationModal(t, 'Recapar')}>
+                                Recapar
+                              </Btn>
+                            )}
+                            <Btn sm onClick={() => openTireOperationModal(t, 'Sucatear')}>
+                              Sucatear
                             </Btn>
-                          )}
-                          <Btn sm onClick={() => openTireOperationModal(t, 'Sucatear')}>
-                            Sucatear
-                          </Btn>
-                          <Btn sm onClick={() => startEditTire(t)}>
-                            Editar
-                          </Btn>
-                          <Btn sm className="ef-del" onClick={() => handleDeleteTire(t)}>
-                            Excluir
-                          </Btn>
-                        </td>
+                            <Btn sm onClick={() => startEditTire(t)}>
+                              Editar
+                            </Btn>
+                            <Btn sm className="ef-del" onClick={() => handleDeleteTire(t)}>
+                              Excluir
+                            </Btn>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -561,7 +575,7 @@ export default function PneusHubPage() {
                   <th>Veículo / posição</th>
                   <th style={{ minWidth: 190 }}>KM acumulado</th>
                   <th className="ef-tc">Histórico</th>
-                  <th className="ef-tr">Ações</th>
+                  {canWriteTires && <th className="ef-tr">Ações</th>}
                 </tr>
               </thead>
               <tbody>
@@ -622,31 +636,33 @@ export default function PneusHubPage() {
                           />
                         </div>
                       </td>
-                      <td className="text-center">
-                        <Btn sm icon={History} onClick={() => setHistoryModalTire(t)}>
-                          Movimentações
-                        </Btn>
-                      </td>
-                      <td className="text-right whitespace-nowrap ef-sx15">
-                        <Btn sm v="dark" onClick={() => openTireOperationModal(t, 'AddKm')}>
-                          + KM
-                        </Btn>
-                        <Btn sm onClick={() => openTireOperationModal(t, 'Estocar')}>
-                          Estocar
-                        </Btn>
-                        {t.classificacao === 'Recapar' && !t.veiculoAtualId ? (
-                          <Btn sm v="soft" onClick={() => handleCompleteRecap(t)}>
-                            Concluir recape
+                        <td className="text-center">
+                          <Btn sm icon={History} onClick={() => setHistoryModalTire(t)}>
+                            Movimentações
                           </Btn>
-                        ) : (
-                          <Btn sm onClick={() => openTireOperationModal(t, 'Recapar')}>
-                            Recapar
-                          </Btn>
+                        </td>
+                        {canWriteTires && (
+                          <td className="text-right whitespace-nowrap ef-sx15">
+                            <Btn sm v="dark" onClick={() => openTireOperationModal(t, 'AddKm')}>
+                              + KM
+                            </Btn>
+                            <Btn sm onClick={() => openTireOperationModal(t, 'Estocar')}>
+                              Estocar
+                            </Btn>
+                            {t.classificacao === 'Recapar' && !t.veiculoAtualId ? (
+                              <Btn sm v="soft" onClick={() => handleCompleteRecap(t)}>
+                                Concluir recape
+                              </Btn>
+                            ) : (
+                              <Btn sm onClick={() => openTireOperationModal(t, 'Recapar')}>
+                                Recapar
+                              </Btn>
+                            )}
+                            <Btn sm onClick={() => openTireOperationModal(t, 'Sucatear')}>
+                              Sucatear
+                            </Btn>
+                          </td>
                         )}
-                        <Btn sm onClick={() => openTireOperationModal(t, 'Sucatear')}>
-                          Sucatear
-                        </Btn>
-                      </td>
                     </tr>
                   );
                 })}

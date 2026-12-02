@@ -1,15 +1,21 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { AuthProvider } from '@/hooks/AuthContext';
 import { FrotaWiseProvider } from '@/hooks/useFrotaWiseStore';
-import { FAVICON_FROTAWISE } from '@/services/api';
+import { APPLE_ICON_MANAGERWISE, FAVICON_MANAGERWISE } from '@/assets/brand';
 
 export const metadata: Metadata = {
-  title: 'FrotaWise Enterprise | Sistema de Gestão Logística e Pneus',
-  description: 'Gestão corporativa de frotas, movimentação de pneus no chassi, malha de modelos e despesas.',
+  title: 'ManagerWise | Sistema de Gestão Operacional de Frotas',
+  description:
+    'ManagerWise — Gestão corporativa de frotas, chassi interativo de pneus, custos operacionais, viagens e financeiro.',
   icons: {
-    icon: FAVICON_FROTAWISE,
-    shortcut: FAVICON_FROTAWISE,
-    apple: FAVICON_FROTAWISE,
+    icon: [
+      { url: FAVICON_MANAGERWISE, type: 'image/png', sizes: '64x64' },
+    ],
+    shortcut: FAVICON_MANAGERWISE,
+    apple: [
+      { url: APPLE_ICON_MANAGERWISE, type: 'image/png', sizes: '180x180' },
+    ],
   },
 };
 
@@ -21,7 +27,9 @@ export default function RootLayout({
   return (
     <html lang="pt-BR">
       <body>
-        <FrotaWiseProvider>{children}</FrotaWiseProvider>
+        <AuthProvider>
+          <FrotaWiseProvider>{children}</FrotaWiseProvider>
+        </AuthProvider>
       </body>
     </html>
   );

@@ -43,6 +43,20 @@ export function createHttpClient(): AxiosInstance {
   instance.interceptors.response.use(
     (response) => response,
     (error: AxiosError) => {
+      const status = error.response?.status;
+      const reqUrl = error.config?.url || '';
+      if (
+        typeof window !== 'undefined' &&
+        (status === 403 || status === 401) &&
+        !reqUrl.includes('/auth/login') &&
+        !reqUrl.includes('/auth/me')
+      ) {
+        window.dispatchEvent(
+          new CustomEvent('frotawise:authz-mismatch', {
+            detail: { url: reqUrl, status },
+          })
+        );
+      }
       return Promise.reject(error);
     }
   );

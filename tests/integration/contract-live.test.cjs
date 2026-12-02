@@ -42,22 +42,49 @@ test('Contrato de recapagem, troca de pneus e parcelas do lançamento', () => {
   assert.ok(terms.forma && terms.meioPagamento && terms.parcelas && terms.vencimento);
 });
 
-test('Login mapeia usuario+empresa sem retornar JWT ao navegador',()=>{
+test('Login mapeia usuario+empresa usando capacidades do servidor sem retornar JWT ao navegador',()=>{
  const {mapUserFromBackend}=compileTypescript('src/lib/server/user.ts');
- const u=mapUserFromBackend({id:'a',nome:'Teste',email:'test@example.test',role:'ADMIN',empresaId:'e',nomeEmpresa:'FrotaWise Testes'});
- assert.equal(u.papel,'ADMIN');assert.equal(u.tenantId,'e');assert.equal(u.capabilities.canManagePreventiveRules,true);
+ const u=mapUserFromBackend({
+  id:'a',nome:'Teste',email:'test@example.test',role:'ADMIN',empresaId:'e',nomeEmpresa:'ManagerWise Testes',
+  dashboardAccess:true,canAccessDashboard:true,
+  capabilities:{
+   canAccessDashboard:true,canCustomizeDashboard:true,canManageVehicles:true,canManageTires:true,
+   canManageMalha:true,canManageTireRules:true,canManagePreventiveRules:true,canManageFuelings:true,
+   canManageMaintenances:true,canManageFines:true,canManageTrips:true,canManageFixedCosts:true,
+   canManageFinance:true,canManageCostCenters:true,canViewCompanySettings:true,canManageCompanySettings:true,
+   canManageUsers:true,canManagePermissions:true,canImportData:true,canExportData:true,canManageOwnAccount:true,
+  }
+ });
+ assert.equal(u.papel,'ADMIN');assert.equal(u.tenantId,'e');
+ assert.equal(u.canAccessDashboard,true);
+ assert.equal(u.capabilities.canManagePreventiveRules,true);
  assert.equal(u.capabilities.canImportData,true);
  assert.ok(!('accessToken' in u));
 });
-test('Permissões respeitam role DIRETOR/OPERADOR',()=>{
+test('mapUserFromBackend nega por padrão quando capabilities não é informado (fail-closed)',()=>{
  const {mapUserFromBackend}=compileTypescript('src/lib/server/user.ts');
- for(const role of ['DIRETOR','OPERADOR']){
+ for(const role of ['ADMIN','DIRETOR','OPERADOR']){
   const u=mapUserFromBackend({id:'a',nome:'T',email:'t@test.test',role,empresaId:'e',nomeEmpresa:'E'});
+  assert.equal(u.canAccessDashboard,false);
+  assert.equal(u.capabilities.canAccessDashboard,false);
+  assert.equal(u.capabilities.canCustomizeDashboard,false);
   assert.equal(u.capabilities.canManagePreventiveRules,false);
-  assert.equal(u.capabilities.canImportData,false);
-  assert.equal(u.capabilities.canExportData,false);
-  assert.equal(u.capabilities.canManageVehicles,role==='OPERADOR');
+  assert.equal(u.capabilities.canManageVehicles,false);
+  assert.equal(u.capabilities.canManageUsers,false);
  }
+});
+test('Contrato ManagerWise: preferências do Dashboard e regras operacionais de pneus existem no OpenAPI',()=>{
+ for(const [m,p] of [
+  ['get','/dashboard/preferencias'],
+  ['put','/dashboard/preferencias'],
+  ['put','/empresa/regras-pneus'],
+ ]){
+  assert.ok(backend(m,p),`${m.toUpperCase()} /v1${p} não encontrado`);
+ }
+ const userCreateProps = spec.components.schemas.UsuarioCreate.properties;
+ const userEditProps = spec.components.schemas.UsuarioEdit.properties;
+ assert.ok(userCreateProps.dashboardAccess, 'UsuarioCreate.dashboardAccess ausente');
+ assert.ok(userEditProps.dashboardAccess, 'UsuarioEdit.dashboardAccess ausente');
 });
 test('Mutações passam por anti-CSRF; JWT fica no servidor',()=>{
  assert.match(src('src/lib/http/client.ts'),/fw_csrf/);

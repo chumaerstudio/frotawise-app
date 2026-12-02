@@ -10,7 +10,19 @@ export {
   formatNumberPtBr,
 } from '@/config/constants';
 
-export { LOGO_FROTAWISE, LOGO_FROTAWISE_ICON, FAVICON_FROTAWISE } from '@/assets/brand';
+export {
+  APP_BRAND_NAME,
+  APP_VENDOR_NAME,
+  LOGO_MANAGERWISE,
+  LOGO_MANAGERWISE_ICON,
+  FAVICON_MANAGERWISE,
+  APPLE_ICON_MANAGERWISE,
+  LOGO_MANAGERWISE_ORIGINAL,
+  LOGO_MANAGERWISE_SOLO_ORIGINAL,
+  LOGO_FROTAWISE,
+  LOGO_FROTAWISE_ICON,
+  FAVICON_FROTAWISE,
+} from '@/assets/brand';
 export {
   httpClient as api,
   createHttpClient,

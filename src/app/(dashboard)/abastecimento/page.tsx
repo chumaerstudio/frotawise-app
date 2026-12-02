@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { Fuel, DollarSign, FileWarning, Route, AlertTriangle, Search } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
+import { useAuth } from '@/hooks/useAuth';
 import { formatCurrency, formatDec, formatNumber, formatUnit } from '@/services/api';
 import { Btn, Chip, Empty, Kpi, Plate, SectionHead } from '@/components/ui';
 import { formatDateShort } from '@/services/financeiroLocal';
@@ -26,6 +27,9 @@ export default function AbastecimentoPage() {
     startEditFuel,
     handleDeleteFuel,
   } = useEstoquePneus();
+
+  const { capabilities } = useAuth();
+  const canWriteFuel = !liveMode || capabilities.canManageFuelings;
 
   // Filtro por mês (AAAA-MM). Vazio = todos os períodos.
   const [month, setMonth] = useState('');
@@ -191,7 +195,7 @@ export default function AbastecimentoPage() {
                   <th className="ef-tr">Média</th>
                   {!liveMode && <th>Viagem</th>}
                   <th>Fornecedor</th>
-                  <th className="ef-tr">Ações</th>
+                  {canWriteFuel && <th className="ef-tr">Ações</th>}
                 </tr>
               </thead>
               <tbody>
@@ -250,14 +254,16 @@ export default function AbastecimentoPage() {
                         </td>
                       )}
                       <td style={{ color: 'var(--ink2)' }}>{f.fornecedor}</td>
-                      <td className="text-right whitespace-nowrap ef-sx15">
-                        <Btn sm onClick={() => startEditFuel(f)}>
-                          Editar
-                        </Btn>
-                        <Btn sm className="ef-del" onClick={() => handleDeleteFuel(f)}>
-                          Excluir
-                        </Btn>
-                      </td>
+                      {canWriteFuel && (
+                        <td className="text-right whitespace-nowrap ef-sx15">
+                          <Btn sm onClick={() => startEditFuel(f)}>
+                            Editar
+                          </Btn>
+                          <Btn sm className="ef-del" onClick={() => handleDeleteFuel(f)}>
+                            Excluir
+                          </Btn>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -268,7 +274,7 @@ export default function AbastecimentoPage() {
         {monthRows.length > 0 && <div className="ef-mobile-fuel-list">{monthRows.map(f => {
           const veh = vehicles.find(v => v.id === f.veiculoId);
           const med = fuelMedias[f.id];
-          return <article key={f.id} className="ef-mobile-fuel-card"><div className="ef-mobile-fuel-card-top"><span>{veh ? <Plate v={veh}/> : 'Veículo indisponível'}</span><time dateTime={f.data}>{formatDateShort(f.data)}</time></div><div className="ef-mobile-fuel-values"><div><small>Combustível</small><b>{f.tipo}</b></div><div><small>Volume</small><b>{formatDec(f.litros)} L</b></div><div><small>Valor</small><b>{formatCurrency(f.valorTotal)}</b></div><div><small>Consumo</small><b>{med ? `${formatDec(med.media)} km/l` : '—'}</b></div></div><div className="ef-mobile-fuel-footer"><span>{f.fornecedor}</span><Btn sm onClick={() => startEditFuel(f)}>Editar</Btn></div></article>;
+          return <article key={f.id} className="ef-mobile-fuel-card"><div className="ef-mobile-fuel-card-top"><span>{veh ? <Plate v={veh}/> : 'Veículo indisponível'}</span><time dateTime={f.data}>{formatDateShort(f.data)}</time></div><div className="ef-mobile-fuel-values"><div><small>Combustível</small><b>{f.tipo}</b></div><div><small>Volume</small><b>{formatDec(f.litros)} L</b></div><div><small>Valor</small><b>{formatCurrency(f.valorTotal)}</b></div><div><small>Consumo</small><b>{med ? `${formatDec(med.media)} km/l` : '—'}</b></div></div><div className="ef-mobile-fuel-footer"><span>{f.fornecedor}</span>{canWriteFuel && <Btn sm onClick={() => startEditFuel(f)}>Editar</Btn>}</div></article>;
         })}</div>}
       </div>
     </div>

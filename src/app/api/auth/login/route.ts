@@ -97,6 +97,9 @@ export async function POST(request: Request) {
           nome: string;
           email: string;
           role: string;
+          dashboardAccess?: boolean;
+          canAccessDashboard?: boolean;
+          capabilities?: Record<string, boolean>;
           limiteVeiculos?: number | null;
           veiculosCadastrados?: number;
         };

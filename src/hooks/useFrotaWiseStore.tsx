@@ -370,11 +370,19 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
       setRemotePreventiveList([]); setRemoteTireAlerts([]); setRemoteCentrosCustoResumo(null); setLiveError(null);
       setHasLoadedLiveData(false);
     };
+    const onDashboardRevoked = () => {
+      setRemoteCentrosCustoResumo(null);
+    };
     const sessionChanged = () => {clear(); reload();};
     window.addEventListener('frotawise:session-changed', sessionChanged);
     window.addEventListener('frotawise:session-ended', clear);
+    window.addEventListener('frotawise:dashboard-revoked', onDashboardRevoked);
     reload();
-    return () => {window.removeEventListener('frotawise:session-changed',sessionChanged); window.removeEventListener('frotawise:session-ended',clear);};
+    return () => {
+      window.removeEventListener('frotawise:session-changed', sessionChanged);
+      window.removeEventListener('frotawise:session-ended', clear);
+      window.removeEventListener('frotawise:dashboard-revoked', onDashboardRevoked);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveMode]);
 

@@ -1794,3 +1794,15 @@ select, option, optgroup { color-scheme: inherit; color: var(--ink); background-
 }
 /* Preserve a rolagem de segurança do shell para textos/valores atípicos,
    zoom elevado e cartões estreitos; não esconda conteúdo com overflow:hidden. */
+
+
+/* Menu Novo: no mobile o botão fica no início da linha de ações. */
+@media (max-width: 640px) {
+  .ef .ef-new-menu {
+    left: 0;
+    right: auto;
+    min-width: 0;
+    width: min(220px, calc(100vw - 100px));
+    box-sizing: border-box;
+  }
+}

@@ -33,11 +33,11 @@ const KpiWidgetBody: React.FC<{
   tone,
   action,
 }) => {
-  const animated = useCount(value ?? 0);
+  const animated = useCount(value);
   return (
     <div className="ef-kpi-widget-body">
       <div className="flex items-center justify-between gap-2">
-        <span className="ef-t13 font-medium truncate" style={{ color: 'var(--ink2)' }}>
+        <span className="ef-t13 font-medium" style={{ color: 'var(--ink2)' }}>
           {label}
         </span>
         <div
@@ -48,7 +48,7 @@ const KpiWidgetBody: React.FC<{
         </div>
       </div>
       <div className="disp mt-2.5 ef-kpi-widget-val font-semibold leading-none">
-        {value === null ? '—' : fmt(animated)}
+        {animated === null ? '—' : fmt(animated)}
         {value !== null && suffix && (
           <span className="ef-t14 font-medium ef-ml1_5" style={{ color: 'var(--mute)' }}>
             {suffix}
@@ -56,7 +56,7 @@ const KpiWidgetBody: React.FC<{
         )}
       </div>
       <div
-        className="mt-2.5 flex items-center justify-between gap-2 ef-t12"
+        className="ef-kpi-foot mt-2.5 flex items-center justify-between gap-2 ef-t12"
         style={{ color: 'var(--mute)' }}
       >
         <span className="line-clamp-2">{sub}</span>
@@ -99,6 +99,7 @@ OperationalPendingWidget.displayName = 'OperationalPendingWidget';
 export const MonthlyOperatingCostWidget = React.memo<DashboardWidgetProps>(({ data }) => {
   return (
     <KpiWidgetBody
+      key={`${data.periodo}/${data.centroCustoFiltro}`}
       label={data.isHistoricalPeriod ? 'Custos no período' : 'Custos operacionais no mês'}
       value={data.monthOperatingCost}
       fmt={formatCurrency}

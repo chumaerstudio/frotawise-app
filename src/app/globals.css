@@ -2,12 +2,12 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap');
-.ef{--ink:#0E2240;--ink2:#475A78;--mute:#7385A0;--line:#DCE3EE;--bg:#F3F6FA;--pet:#0B2342;--pet2:#143560;--teal:#08805F;--teal2:#066B4F;--brand:#18B389;--amber:#F2B01E;--red:#C8372D;--blue:#1F5AA6;
+:root{color-scheme:light;--ink:#0E2240;--ink2:#475A78;--mute:#5E708B;--line:#DCE3EE;--bg:#F3F6FA;--pet:#0B2342;--pet2:#143560;--teal:#08805F;--teal2:#066B4F;--brand:#18B389;--amber:#F2B01E;--red:#C8372D;--blue:#1F5AA6;
   --card:#fff;--card2:#F7F9FC;--soft:#E8EEF6;--line2:#E5EAF2;--line3:#C9D3E1;--line4:#B3C0D3;--row-hover:#F5F8FC;--hdr:rgba(255,255,255,.88);--rail:#B5C2D6;--axle:#0E2C50;
   --teal-soft:#DDF5EC;--teal-soft2:#CBEEDF;--teal-wash:#EBF9F3;--teal-ink:#0B6B50;--amber-soft:#FBEBC4;--amber-ink:#7A5200;--red-soft:#F9DAD6;--red-ink:#9B2A21;--blue-soft:#DDE8F7;--blue-ink:#173F82;--gray-ink:#3C4D68;
-  font-family:'Instrument Sans',system-ui,sans-serif;color:var(--ink);background:var(--bg);font-size:14px}
-.ef[data-theme=dark]{color-scheme:dark;--ink:#E8EFF9;--ink2:#A9B9D0;--mute:#7F92AD;--line:#22344F;--bg:#08121F;--card:#0E1B2E;--card2:#12223A;--soft:#172A45;--line2:#1B2D49;--line3:#2A4163;--line4:#38537A;--row-hover:#12223A;--hdr:rgba(8,18,31,.85);--rail:#38537A;--axle:#8FB0DA;--teal:#18B389;--teal2:#12A07A;--red:#D9473D;
+}
+.ef{font-family:'Instrument Sans',system-ui,sans-serif;color:var(--ink);background:var(--bg);font-size:14px}
+:root[data-theme=dark]{color-scheme:dark;--ink:#E8EFF9;--ink2:#A9B9D0;--mute:#7F92AD;--line:#22344F;--bg:#08121F;--card:#0E1B2E;--card2:#12223A;--soft:#172A45;--line2:#1B2D49;--line3:#2A4163;--line4:#38537A;--row-hover:#12223A;--hdr:rgba(8,18,31,.85);--rail:#38537A;--axle:#8FB0DA;--teal:#18B389;--teal2:#12A07A;--red:#D9473D;
   --teal-soft:#0F3B35;--teal-soft2:#145045;--teal-wash:#0D2F2B;--teal-ink:#6FE3BE;--amber-soft:#3A2F10;--amber-ink:#F5C65A;--red-soft:#3D1D1A;--red-ink:#FF9C93;--blue-soft:#14284A;--blue-ink:#8FB2F5;--gray-ink:#BCCBE0}
 .ef h1,.ef h2,.ef h3,.ef .disp{font-family:'Outfit',system-ui,sans-serif;letter-spacing:-.01em}
 .ef .mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums}
@@ -75,9 +75,9 @@
   .ef .nav-on::before{left:12px;right:12px;top:auto;bottom:0;width:auto;height:3px;border-radius:3px 3px 0 0}
   .ef-side-foot{display:none}
 }
-.ef[data-theme=dark] .btn-dark{background:#1B3358;border-color:#2A4670}.ef[data-theme=dark] .btn-dark:hover{background:#234273}
-.ef[data-theme=dark] .btn-primary{background:#0B8663}.ef[data-theme=dark] .btn-primary:hover{background:#09735A}
-.ef[data-theme=dark] .tire:not(.tire-sel){box-shadow:0 0 0 1px rgba(255,255,255,.16)}
+:root[data-theme=dark] .btn-dark{background:#1B3358;border-color:#2A4670}:root[data-theme=dark] .btn-dark:hover{background:#234273}
+:root[data-theme=dark] .btn-primary{background:#0B8663}:root[data-theme=dark] .btn-primary:hover{background:#09735A}
+:root[data-theme=dark] .tire:not(.tire-sel){box-shadow:0 0 0 1px rgba(255,255,255,.16)}
 .ef .card,.ef .inp,.ef .tbl th,.ef .chip{transition:background-color .25s,border-color .25s,color .25s}
 .ef-drawer{position:absolute;right:0;top:0;bottom:0;width:min(460px,100%);background:var(--bg);border-left:1px solid var(--line);overflow-y:auto;animation:efslide .28s cubic-bezier(.2,.8,.2,1) both;box-shadow:-20px 0 50px rgba(6,16,32,.25)}
 .ef .ef-grow{transform-origin:left;animation:efgrow .8s cubic-bezier(.2,.7,.2,1) both}
@@ -138,7 +138,8 @@
 
 /* Animação e estilos do Menu Lateral Retrátil (Minimizar / Expandir) */
 .ef-side {
-  transition: width 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), flex-basis 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Desktop changes track width once. RGL animates the resulting positions. */
+  transition: background-color .16s ease;
   overflow-x: hidden;
 }
 .ef-side.ef-side-collapsed {
@@ -1179,8 +1180,7 @@
   will-change:transform;
 }
 .ef .react-grid-item.react-draggable-dragging .ef-widget-card{
-  box-shadow:0 22px 48px rgba(6,16,32,.22),0 0 0 2px var(--teal);
-  transform:scale(1.012);
+  box-shadow:0 8px 18px rgba(6,16,32,.14),0 0 0 1px var(--teal);
 }
 .ef .react-grid-item.resizing .ef-widget-card{
   box-shadow:0 16px 36px rgba(6,16,32,.16),0 0 0 2px var(--teal);
@@ -1195,7 +1195,7 @@
   opacity:.92!important;
   z-index:2;
   user-select:none;
-  transition:all 140ms cubic-bezier(.2,.8,.2,1);
+  transition:transform 140ms ease,width 140ms ease,height 140ms ease;
 }
 .ef .react-grid-item>.react-resizable-handle{
   position:absolute;
@@ -1368,7 +1368,7 @@
   flex:1 1 auto;
   min-height:0;
   overflow-y:auto;
-  overscroll-behavior:contain;
+  overscroll-behavior-y:auto;
 }
 .ef .ef-widget-state{
   flex:1 1 auto;
@@ -1395,10 +1395,10 @@
   overflow-wrap:anywhere;
 }
 .ef .ef-priority-card-inner{
-  border-top:3px solid var(--brand);
+  border-top:0;
 }
 .ef .ef-running-trips-inner{
-  border-left:3px solid var(--teal);
+  border-left:0;
 }
 .ef .ef-maint-mini-grid{
   display:grid;
@@ -1641,3 +1641,156 @@
     animation:none!important;
   }
 }
+
+:root {
+  --motion-control: 150ms;
+  --motion-widget: 200ms;
+  --motion-panel: 240ms;
+  --ease-out: cubic-bezier(.2,.75,.25,1);
+  background: var(--bg);
+  color: var(--ink);
+}
+select, option, optgroup { color-scheme: inherit; color: var(--ink); background-color: var(--card); }
+.ef :is(button, a, select, summary, input, textarea):focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.ef .ef-dash-controls { width: 100%; justify-content: space-between; }
+.ef .ef-dash-editbar { padding: 10px 12px; border: 1px solid var(--line3); box-shadow: none; }
+.ef .ef-widget-card { container-type: inline-size; animation: effade var(--motion-widget) var(--ease-out); }
+.ef .ef-kpi-widget-val { font-size: clamp(18px, 10cqi, 28px); font-variant-numeric: tabular-nums; }
+.ef .ef-kpi-widget-body { padding: 12px 16px; overflow-y: auto; }
+.ef .ef-widget-body .ef-maint-mini-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
+@container (max-width: 500px) {
+  .ef .ef-widget-body .ef-maint-mini-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@container (max-width: 230px) {
+  .ef .ef-kpi-widget-body { padding: 9px 12px; }
+  .ef .ef-kpi-widget-body .w-9 { width: 26px; height: 26px; }
+  .ef .ef-kpi-foot { flex-wrap: wrap; gap: 2px; margin-top: 4px; }
+}
+.ef .ef-row-dropdown { max-height: calc(100dvh - 24px); overflow-y: auto; }
+.ef .ef-widget-editbar .ef-row-actions-trigger { height: 28px; width: 32px; }
+.ef .ef-widget-card:focus-within { border-color: var(--teal); }
+.ef .ef-widget-drag-handle { align-self: stretch; touch-action: none; }
+.ef .ef-preset-thumb { width: 58px; height: 42px; float: left; margin: 2px 12px 4px 0; color: var(--ink2); }
+.ef .ef-preset-menu { max-height: min(65dvh, 480px); overflow-y: auto; }
+.ef .ef-preset-option.is-active .ef-preset-thumb { color: var(--teal); }
+
+.ef [data-closing=true] { pointer-events: none; }
+.ef .ef-row-dropdown[data-closing], .ef .ef-preset-menu[data-closing],
+.ef .ef-modal-overlay[data-closing] { animation: ef-close var(--motion-control) ease-in both; }
+.ef .ef-drawer-overlay[data-closing] { animation: ef-close var(--motion-panel) ease-in both; }
+.ef .ef-drawer-overlay[data-closing] .ef-drawer { animation: ef-drawer-close var(--motion-panel) var(--ease-out) both; }
+@keyframes ef-close { to { opacity: 0; } }
+@keyframes ef-drawer-close { to { transform: translateX(32px); } }
+.ef .ef-drawer { overscroll-behavior: contain; }
+.ef .ef-widget-body { overflow: auto; }
+.ef .ef-widget-body .py-14 { padding-block: 24px; }
+.ef .ef-maint-mini-grid .disp { overflow-wrap: anywhere; }
+@media (min-width: 1024px) {
+  .ef .ef-dash-editbar { position: sticky; top: 80px; z-index: 25; }
+}
+
+@media (min-width: 901px) {
+  .ef-shell { background-color: var(--pet); }
+  .ef-main { background-color: var(--bg); }
+}
+
+.ef .ef-modal-overlay[data-closing], .ef .ef-drawer-overlay[data-closing] { pointer-events: auto; }
+.ef [data-closing] > [role="dialog"] { pointer-events: none; }
+
+/* Dashboard: em telas com stack mobile, a página é a superfície de rolagem
+   vertical. Tabelas mantêm sua rolagem horizontal própria. */
+.ef .ef-dash-mobile-stack { gap: 10px; }
+.ef .ef-dash-mobile-item { min-width: 0; }
+.ef .ef-dash-mobile-item .ef-widget-card { overflow: clip; }
+.ef .ef-dash-mobile-item .ef-widget-body,
+.ef .ef-dash-mobile-item .ef-widget-scroll,
+.ef .ef-dash-mobile-item .ef-kpi-widget-body {
+  overflow: visible;
+  max-height: none;
+  overscroll-behavior-y: auto;
+}
+.ef .ef-dash-mobile-item .ef-priority-clear { touch-action: pan-y pinch-zoom; padding: 16px; }
+.ef .ef-dash-mobile-stack.is-compact {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+.ef .ef-dash-mobile-stack.is-compact > .ef-dash-mobile-item { grid-column: 1 / -1; }
+.ef .ef-dash-mobile-stack.is-compact > .ef-dash-mobile-item.is-kpi { grid-column: auto; }
+.ef .ef-dash-mobile-stack.is-compact > .is-kpi .ef-widget-card { height: 100%; }
+.ef .ef-dash-mobile-stack.is-compact .ef-kpi-widget-body { padding: 12px; gap: 6px; }
+.ef .ef-dash-mobile-stack.is-compact .ef-kpi-widget-val { font-size: clamp(18px, 11cqi, 25px); line-height: 1.15; overflow-wrap: anywhere; margin-top: 0; }
+.ef .ef-dash-mobile-stack.is-compact .ef-kpi-foot { display: flex; flex-wrap: wrap; margin-top: 0; gap: 3px; }
+.ef .ef-dash-mobile-stack.is-compact .ef-kpi-foot .line-clamp-2 { display: block; overflow: visible; }
+.ef .ef-dash-mobile-stack.is-compact .ef-kpi-foot button { text-align: left; white-space: normal; }
+.ef .ef-dash-mobile-stack.is-compact .ef-kpi-widget-body .w-9 { width: 26px; height: 26px; }
+.ef .ef-widget-editbar .ef-row-actions-trigger:disabled { opacity: .45; cursor: not-allowed; }
+
+/* Evita transições sobrepostas durante mudanças reais da largura da grade.
+   Drag, resize e troca de preset mantêm o motion normal fora dessa janela. */
+.ef .ef-dash-grid-wrap[data-container-resizing="true"] .react-grid-item,
+.ef .ef-dash-grid-wrap[data-container-resizing="true"] .react-grid-layout {
+  transition: none;
+}
+
+/* KPIs em personalização: os controles ocupam uma faixa compacta, sem
+   reduzir a área útil a ponto de cortar valores e legendas. O modo normal,
+   a geometria persistida e a rolagem dos widgets de lista não mudam. */
+.ef .ef-rgl-item-wrap .ef-widget-card.is-editing:has(.ef-kpi-widget-body) .ef-widget-editbar {
+  padding: 2px 8px;
+  gap: 4px;
+}
+.ef .ef-rgl-item-wrap .ef-widget-card.is-editing:has(.ef-kpi-widget-body) .ef-widget-editbar .ef-row-actions-trigger {
+  width: 30px;
+  height: 24px;
+  flex-basis: 30px;
+  border-radius: 6px;
+}
+.ef .ef-rgl-item-wrap .ef-widget-card.is-editing .ef-kpi-widget-body {
+  flex: 1 0 auto;
+  padding: 6px 16px 9px;
+  gap: 4px;
+  overflow: visible;
+}
+.ef .ef-rgl-item-wrap .ef-widget-card.is-editing .ef-kpi-widget-body > :first-child {
+  flex-shrink: 0;
+  min-width: 0;
+  line-height: 1.2;
+}
+.ef .ef-rgl-item-wrap .ef-widget-card.is-editing .ef-kpi-widget-body .w-9 {
+  width: 24px;
+  height: 24px;
+}
+.ef .ef-rgl-item-wrap .ef-widget-card.is-editing .ef-kpi-widget-body .w-9 svg {
+  width: 15px;
+  height: 15px;
+}
+.ef .ef-rgl-item-wrap .ef-widget-card.is-editing .ef-kpi-widget-val {
+  margin-top: 0;
+  font-size: clamp(18px, 10cqi, 26px);
+  line-height: 1.1;
+}
+.ef .ef-rgl-item-wrap .ef-widget-card.is-editing .ef-kpi-foot {
+  margin-top: 0;
+  padding-right: 12px;
+  line-height: 1.25;
+  flex-shrink: 0;
+}
+.ef .ef-rgl-item-wrap .ef-widget-card.is-editing .ef-kpi-foot .line-clamp-2 {
+  display: block;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 230px) {
+  .ef .ef-rgl-item-wrap .ef-widget-card.is-editing .ef-kpi-widget-body {
+    padding-inline: 9px;
+  }
+  .ef .ef-rgl-item-wrap .ef-widget-card.is-editing .ef-kpi-widget-body > :first-child {
+    gap: 4px;
+  }
+  .ef .ef-rgl-item-wrap .ef-widget-card.is-editing .ef-kpi-foot {
+    padding-right: 6px;
+  }
+}
+/* Preserve a rolagem de segurança do shell para textos/valores atípicos,
+   zoom elevado e cartões estreitos; não esconda conteúdo com overflow:hidden. */

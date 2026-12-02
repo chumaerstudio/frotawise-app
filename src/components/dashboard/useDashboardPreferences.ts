@@ -16,6 +16,7 @@ import {
   sanitizeIncomingConfig,
 } from './layoutUtils';
 import type {
+  BreakpointKey,
   DashboardConflictState,
   DashboardGridItem,
   DashboardLayoutConfig,
@@ -55,6 +56,7 @@ export function useDashboardPreferences({
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [conflict, setConflict] = useState<DashboardConflictState | null>(null);
 
+  const savePending = useRef(false);
   const loadGeneration = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -146,25 +148,28 @@ export function useDashboardPreferences({
   );
 
   const enterEditMode = useCallback(() => {
+    if (savePending.current) return;
     setDraftConfig(cloneConfig(savedConfig));
     setConflict(null);
     setIsEditing(true);
   }, [savedConfig]);
 
   const cancelEdit = useCallback(() => {
+    if (savePending.current) return;
     setDraftConfig(cloneConfig(savedConfig));
     setConflict(null);
     setIsEditing(false);
   }, [savedConfig]);
 
-  const updateDraftLgLayout = useCallback((nextLg: DashboardGridItem[]) => {
+  const updateDraftLayout = useCallback((items: DashboardGridItem[], bp: BreakpointKey) => {
+    if (savePending.current) return;
     setDraftConfig((prev) => ({
       schemaVersion: 1,
       preset: 'personalizado',
       widgets: prev.widgets,
       layouts: {
         ...prev.layouts,
-        lg: nextLg.map((item) => ({
+        [bp]: items.map((item) => ({
           i: item.i,
           x: Math.round(item.x),
           y: Math.round(item.y),
@@ -176,48 +181,57 @@ export function useDashboardPreferences({
   }, []);
 
   const addWidget = useCallback((widgetId: WidgetId) => {
+    if (savePending.current) return;
     setDraftConfig((prev) => addWidgetToConfig(prev, widgetId));
   }, []);
 
   const removeWidget = useCallback((widgetId: WidgetId) => {
+    if (savePending.current) return;
     setDraftConfig((prev) => removeWidgetFromConfig(prev, widgetId));
   }, []);
 
   const applyPreset = useCallback((presetKey: PresetKey) => {
+    if (savePending.current) return;
     const presetDef = DASHBOARD_PRESETS[presetKey];
     if (!presetDef) return;
     setDraftConfig(cloneConfig(presetDef.config));
   }, []);
 
   const restoreDefaultToDraft = useCallback(() => {
+    if (savePending.current) return;
     setDraftConfig(cloneConfig(DEFAULT_DASHBOARD_CONFIG));
   }, []);
 
   const moveWidget = useCallback(
-    (widgetId: WidgetId, direction: 'up' | 'down' | 'left' | 'right') => {
-      setDraftConfig((prev) => moveWidgetByStep(prev, widgetId, direction));
+    (widgetId: WidgetId, direction: 'up' | 'down' | 'left' | 'right', bp: BreakpointKey) => {
+      if (savePending.current) return;
+      setDraftConfig((prev) => moveWidgetByStep(prev, widgetId, direction, bp));
     },
     []
   );
 
-  const resizeWidget = useCallback((widgetId: WidgetId, deltaW: number, deltaH: number) => {
-    setDraftConfig((prev) => resizeWidgetByStep(prev, widgetId, deltaW, deltaH));
+  const resizeWidget = useCallback((widgetId: WidgetId, deltaW: number, deltaH: number, bp: BreakpointKey) => {
+    if (savePending.current) return;
+    setDraftConfig((prev) => resizeWidgetByStep(prev, widgetId, deltaW, deltaH, bp));
   }, []);
 
   const reorderMobile = useCallback((widgetId: WidgetId, delta: -1 | 1) => {
+    if (savePending.current) return;
     setDraftConfig((prev) => reorderWidgetsMobile(prev, widgetId, delta));
   }, []);
 
   const persistConfig = useCallback(
     async (overrideRevision?: number) => {
-      if (saving) return false;
+      if (savePending.current) return false;
+      const generation = loadGeneration.current;
       const normalized = normalizeConfigForSave(draftConfig);
 
       if (!liveMode) {
         try {
           localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(normalized));
         } catch {
-          // ignore
+          onToast('Não foi possível salvar neste navegador. O rascunho foi preservado.', 'error');
+          return false;
         }
         setSavedConfig(normalized);
         setDraftConfig(cloneConfig(normalized));
@@ -228,6 +242,7 @@ export function useDashboardPreferences({
         return true;
       }
 
+      savePending.current = true;
       setSaving(true);
       setConflict(null);
       try {
@@ -238,6 +253,7 @@ export function useDashboardPreferences({
           expectedRevision: expectedRev,
           etag: expectedEtag,
         });
+        if (generation !== loadGeneration.current) return false;
         const confirmed = sanitizeIncomingConfig(data.config);
         setSavedConfig(confirmed);
         setDraftConfig(cloneConfig(confirmed));
@@ -248,6 +264,7 @@ export function useDashboardPreferences({
         onToast('Layout do Dashboard salvo com sucesso.');
         return true;
       } catch (err: unknown) {
+        if (generation !== loadGeneration.current) return false;
         const axiosErr = err as {
           response?: {
             status?: number;
@@ -287,10 +304,11 @@ export function useDashboardPreferences({
         );
         return false;
       } finally {
+        savePending.current = false;
         setSaving(false);
       }
     },
-    [saving, draftConfig, liveMode, revision, etag, onToast]
+    [draftConfig, liveMode, revision, etag, onToast]
   );
 
   const resolveConflictReload = useCallback(() => {
@@ -324,7 +342,7 @@ export function useDashboardPreferences({
     conflict,
     enterEditMode,
     cancelEdit,
-    updateDraftLgLayout,
+    updateDraftLayout,
     addWidget,
     removeWidget,
     applyPreset,

@@ -16,6 +16,7 @@ export function GlobalSearch({ open, onClose }: { open: boolean; onClose: () => 
   useEffect(() => { if (open) setQuery(''); }, [open]);
 
   const results = useMemo<Result[]>(() => {
+    if (!open || !query.trim()) return [];
     const plate = (id: string) => vehicles.find(v => v.id === id)?.placa || '';
     const records: Result[] = [
       ...vehicles.map(v => ({ key: `v-${v.id}`, title: v.placa, description: `${v.modelo} · ${v.categoria}`, keywords: `${v.placa} ${v.modelo} ${v.categoria}`, href: '/veiculos', icon: Truck })),
@@ -27,19 +28,19 @@ export function GlobalSearch({ open, onClose }: { open: boolean; onClose: () => 
     ];
     const terms = query.trim().toLocaleLowerCase('pt-BR').split(/\s+/).filter(Boolean);
     return terms.length ? records.filter(r => terms.every(term => `${r.title} ${r.description} ${r.keywords}`.toLocaleLowerCase('pt-BR').includes(term))).slice(0, 12) : [];
-  }, [query, vehicles, tires, maintenances, fines, fuelings, trips]);
+  }, [open, query, vehicles, tires, maintenances, fines, fuelings, trips]);
 
-  if (!open) return null;
+
   const navigate = (r: Result) => {
     if (r.tireVehicle) setSelectedChassisVehicleId(r.tireVehicle);
     onClose();
     router.push(r.href);
   };
   return (
-    <Modal title="Buscar na frota" wide onClose={onClose}>
+    <Modal open={open} title="Buscar na frota" wide onClose={onClose}>
       <div className="ef-global-search">
         <label htmlFor="frotawise-global-query" className="sr-only">Buscar por placa, pneu ou registro</label>
-        <div className="ef-global-search-input"><Search size={19} /><input id="frotawise-global-query" autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder="Placa, número do pneu, oficina, viagem…" /></div>
+        <div className="ef-global-search-input"><Search size={19} /><input id="frotawise-global-query" data-initial-focus value={query} onChange={e => setQuery(e.target.value)} placeholder="Placa, número do pneu, oficina, viagem…" /></div>
         <p className="ef-global-search-hint">Pesquise nos registros já carregados da sua empresa.</p>
         {query.trim() ? (
           results.length ? (

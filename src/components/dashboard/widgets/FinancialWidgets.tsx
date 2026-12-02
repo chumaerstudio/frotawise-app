@@ -162,7 +162,7 @@ export const MaintenanceCostsWidget = React.memo<DashboardWidgetProps>(({ data, 
             <div className="ef-t11_5" style={{ color: 'var(--mute)' }}>
               {label}
             </div>
-            <div className="disp ef-t17 font-semibold mt-0.5 truncate">{val}</div>
+            <div className="disp ef-t17 font-semibold mt-0.5">{val}</div>
           </div>
         ))}
       </div>

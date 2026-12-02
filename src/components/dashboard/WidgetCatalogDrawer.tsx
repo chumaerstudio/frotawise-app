@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { Check, Plus, Search, X } from 'lucide-react';
-import { Btn, Drawer } from '@/components/ui';
+import { Drawer } from '@/components/ui';
 import {
   ALL_WIDGET_ENTRIES,
   WIDGET_CATEGORIES,
@@ -81,44 +81,41 @@ export const WidgetCatalogDrawer: React.FC<WidgetCatalogDrawerProps> = ({
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<'Todos' | WidgetCategory>('Todos');
   const [search, setSearch] = useState('');
-  const [recentlyAdded, setRecentlyAdded] = useState<WidgetId | null>(null);
+
 
   const activeSet = useMemo(() => new Set<WidgetId>(activeWidgets), [activeWidgets]);
 
+  const searchable = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
   const filteredEntries = useMemo<WidgetRegistryEntry[]>(() => {
-    const q = search.trim().toLowerCase();
+    const q = searchable(search.trim());
     return ALL_WIDGET_ENTRIES.filter((entry) => {
       if (selectedCategory !== 'Todos' && entry.category !== selectedCategory) {
         return false;
       }
       if (!q) return true;
       return (
-        entry.name.toLowerCase().includes(q) ||
-        entry.description.toLowerCase().includes(q) ||
-        entry.category.toLowerCase().includes(q)
+        searchable(entry.name).includes(q) ||
+        searchable(entry.description).includes(q) ||
+        searchable(entry.category).includes(q)
       );
     });
   }, [selectedCategory, search]);
 
-  if (!open) return null;
+
 
   const handleAdd = (id: WidgetId) => {
     if (activeSet.has(id)) return;
     onAdd(id);
-    setRecentlyAdded(id);
-    window.setTimeout(() => {
-      setRecentlyAdded((prev) => (prev === id ? null : prev));
-    }, 1800);
+
   };
 
   return (
-    <Drawer onClose={onClose}>
+    <Drawer open={open} label="Catálogo de widgets" onClose={onClose}>
       <div className="ef-catalog-drawer">
         <div className="ef-catalog-head">
           <div>
-            <span className="ef-overline">CATÁLOGO DE WIDGETS</span>
-            <h3 className="ef-t17 font-semibold">Adicionar ao Dashboard</h3>
-            <p className="ef-t12 mt-1" style={{ color: 'var(--mute)' }}>
+            <h3 className="ef-t17 font-semibold">Catálogo de widgets</h3>
+            <p aria-live="polite" className="ef-t12 mt-1" style={{ color: 'var(--mute)' }}>
               {activeWidgets.length} de {ALL_WIDGET_ENTRIES.length} widgets ativos no rascunho.
             </p>
           </div>
@@ -131,6 +128,7 @@ export const WidgetCatalogDrawer: React.FC<WidgetCatalogDrawerProps> = ({
           <label className="ef-list-search w-full">
             <Search size={15} aria-hidden="true" />
             <input
+              data-initial-focus
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -138,13 +136,12 @@ export const WidgetCatalogDrawer: React.FC<WidgetCatalogDrawerProps> = ({
               aria-label="Buscar widget"
             />
           </label>
-          <div className="ef-catalog-cats" role="tablist" aria-label="Categorias de widgets">
+          <div className="ef-catalog-cats" role="group" aria-label="Categorias de widgets">
             {(['Todos', ...WIDGET_CATEGORIES] as const).map((cat) => (
               <button
                 key={cat}
                 type="button"
-                role="tab"
-                aria-selected={selectedCategory === cat}
+                aria-pressed={selectedCategory === cat}
                 className={`ef-catalog-cat ${selectedCategory === cat ? 'is-on' : ''}`}
                 onClick={() => setSelectedCategory(cat)}
               >
@@ -162,7 +159,6 @@ export const WidgetCatalogDrawer: React.FC<WidgetCatalogDrawerProps> = ({
           ) : (
             filteredEntries.map((entry) => {
               const isAdded = activeSet.has(entry.id);
-              const justAdded = recentlyAdded === entry.id;
               return (
                 <div
                   key={entry.id}
@@ -171,29 +167,21 @@ export const WidgetCatalogDrawer: React.FC<WidgetCatalogDrawerProps> = ({
                   <MiniPreview kind={entry.previewKind} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <b className="ef-t13_5 truncate">{entry.name}</b>
+                      <b className="ef-t13_5">{entry.name}</b>
                       <span className="ef-catalog-size">{entry.sizeLabel}</span>
                     </div>
-                    <p className="ef-t12 mt-1" style={{ color: 'var(--mute)', lineHeight: 1.45 }}>
+                    <p aria-live="polite" className="ef-t12 mt-1" style={{ color: 'var(--mute)', lineHeight: 1.45 }}>
                       {entry.description}
                     </p>
                     <div className="mt-2.5 flex items-center justify-between gap-2">
                       <span className="ef-catalog-cat-tag">{entry.category}</span>
-                      {isAdded ? (
-                        <span className="ef-catalog-added-badge">
-                          <Check size={13} aria-hidden="true" />
-                          {justAdded ? 'Adicionado ao rascunho' : 'Já no Dashboard'}
-                        </span>
-                      ) : (
-                        <Btn
-                          sm
-                          v="primary"
-                          icon={Plus}
-                          onClick={() => handleAdd(entry.id)}
-                        >
-                          Adicionar
-                        </Btn>
-                      )}
+                      <button type="button" aria-disabled={isAdded}
+                        aria-label={isAdded ? `${entry.name} adicionado` : `Adicionar ${entry.name}`}
+                        className={isAdded ? 'ef-catalog-added-badge' : 'btn btn-primary btn-sm'}
+                        onClick={() => handleAdd(entry.id)}>
+                        {isAdded ? <Check size={13} /> : <Plus size={13} />}
+                        {isAdded ? 'Adicionado' : 'Adicionar'}
+                      </button>
                     </div>
                   </div>
                 </div>

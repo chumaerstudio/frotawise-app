@@ -83,44 +83,45 @@ export default function DashboardPage() {
         onCancelEdit={handleRequestCancel}
         onOpenCatalog={() => setCatalogOpen(true)}
         onApplyPreset={prefs.applyPreset}
-        onRestoreDefault={prefs.restoreDefaultToDraft}
         onSave={handleSave}
         onResolveConflictReload={prefs.resolveConflictReload}
         onResolveConflictReapply={prefs.resolveConflictReapplyDraft}
       />
 
-      <DashboardGrid
-        config={prefs.activeConfig}
-        data={data}
-        capabilities={capabilities}
-        isEditing={prefs.isEditing}
-        onUpdateLgLayout={prefs.updateDraftLgLayout}
-        onRemoveWidget={prefs.removeWidget}
-        onMoveWidget={prefs.moveWidget}
-        onResizeWidget={prefs.resizeWidget}
-        onReorderMobile={prefs.reorderMobile}
-        onOpenCatalog={() => setCatalogOpen(true)}
-        onRestoreDefault={prefs.restoreDefaultToDraft}
-        onEnterEdit={prefs.enterEditMode}
-      />
+      <fieldset className="min-w-0" disabled={prefs.saving}>
+        <DashboardGrid
+          locked={prefs.saving}
+          config={prefs.activeConfig}
+          data={data}
+          capabilities={capabilities}
+          isEditing={prefs.isEditing}
+          onUpdateLayout={prefs.updateDraftLayout}
+          onRemoveWidget={prefs.removeWidget}
+          onMoveWidget={prefs.moveWidget}
+          onResizeWidget={prefs.resizeWidget}
+          onReorderMobile={prefs.reorderMobile}
+          onOpenCatalog={() => setCatalogOpen(true)}
+          onRestoreDefault={prefs.restoreDefaultToDraft}
+          onEnterEdit={prefs.enterEditMode}
+        />
+      </fieldset>
 
       <WidgetCatalogDrawer
-        open={catalogOpen && prefs.isEditing}
+        open={catalogOpen && prefs.isEditing && !prefs.saving}
         activeWidgets={prefs.draftConfig.widgets}
         onAdd={prefs.addWidget}
         onClose={() => setCatalogOpen(false)}
       />
 
-      {discardDialogOpen && (
-        <ConfirmDialog
-          title="Descartar alterações não salvas?"
-          description="Você modificou o layout do Dashboard no rascunho atual. Deseja descartar essas alterações e voltar ao layout salvo?"
-          confirmLabel="Descartar alterações"
-          variant="danger"
-          onConfirm={handleConfirmDiscard}
-          onCancel={() => setDiscardDialogOpen(false)}
-        />
-      )}
+      <ConfirmDialog
+        open={discardDialogOpen}
+        title="Descartar alterações não salvas?"
+        description="Você modificou o layout do Dashboard no rascunho atual. Deseja descartar essas alterações e voltar ao layout salvo?"
+        confirmLabel="Descartar alterações"
+        variant="danger"
+        onConfirm={handleConfirmDiscard}
+        onCancel={() => setDiscardDialogOpen(false)}
+      />
     </div>
   );
 }

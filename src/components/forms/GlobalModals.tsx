@@ -1,5 +1,6 @@
 'use client';
 
+import { usePresence } from '@/components/ui/usePresence';
 import React, { useState, useEffect, useRef } from 'react';
 import { Disc, History, X } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
@@ -116,6 +117,12 @@ export const GlobalModals: React.FC = () => {
     syncOdometers,
     liveMode, runLiveMutation,
   } = useEstoquePneus();
+  const presentVehicle = usePresence(showVehicleModal, 160);
+  const presentTire = usePresence(showTireModal, 160);
+  const presentMaintenance = usePresence(showMaintenanceModal, 160);
+  const presentFuel = usePresence(showFuelModal, 160);
+  const presentFine = usePresence(showFineModal, 160);
+
 
   // Helper único; dados só são atualizados após confirmação do FastAPI.
   const userVehicleCount = usuario ? Math.max(usuario.veiculosCadastrados ?? 0, vehicles.filter(v => v.criadoPorId === usuario.id).length) : 0;
@@ -1807,8 +1814,8 @@ export const GlobalModals: React.FC = () => {
         );
       })()}
 
-      {showVehicleModal && (!liveMode || capabilities.canManageVehicles) && (
-        <Modal title="Cadastrar veículo" onClose={() => setShowVehicleModal(false)}>
+      {presentVehicle && (!liveMode || capabilities.canManageVehicles) && (
+        <Modal open={showVehicleModal} title="Cadastrar veículo" onClose={() => setShowVehicleModal(false)}>
           <form onSubmit={handleCreateVehicle} className="space-y-3">
             {liveMode && companyVehicleLimit !== null && (
               <div
@@ -1927,8 +1934,8 @@ export const GlobalModals: React.FC = () => {
         </Modal>
       )}
 
-      {showTireModal && (!liveMode || capabilities.canManageTires) && (
-        <Modal title={editingTireId ? 'Editar pneu' : 'Cadastrar pneu'} onClose={closeTireModal}>
+      {presentTire && (!liveMode || capabilities.canManageTires) && (
+        <Modal open={showTireModal} title={editingTireId ? 'Editar pneu' : 'Cadastrar pneu'} onClose={closeTireModal}>
           <form onSubmit={editingTireId ? handleUpdateTire : handleCreateTire} className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <Field label="Nº fogo">
@@ -2051,8 +2058,8 @@ export const GlobalModals: React.FC = () => {
         </Modal>
       )}
 
-      {showMaintenanceModal && (!liveMode || capabilities.canManageMaintenances) && (
-        <Modal
+      {presentMaintenance && (!liveMode || capabilities.canManageMaintenances) && (
+        <Modal open={showMaintenanceModal}
           wide
           title={editingMaintId ? 'Editar manutenção' : 'Lançar manutenção'}
           onClose={closeMaintenanceModal}
@@ -2261,8 +2268,8 @@ export const GlobalModals: React.FC = () => {
         </Modal>
       )}
 
-      {showFuelModal && (!liveMode || capabilities.canManageFuelings) && (
-        <Modal
+      {presentFuel && (!liveMode || capabilities.canManageFuelings) && (
+        <Modal open={showFuelModal}
           wide
           title={editingFuelId ? 'Editar abastecimento' : 'Lançar abastecimento'}
           onClose={closeFuelModal}
@@ -2446,8 +2453,8 @@ export const GlobalModals: React.FC = () => {
         </Modal>
       )}
 
-      {showFineModal && (!liveMode || capabilities.canManageFines) && (
-        <Modal
+      {presentFine && (!liveMode || capabilities.canManageFines) && (
+        <Modal open={showFineModal}
           wide
           title={
             editingFineId

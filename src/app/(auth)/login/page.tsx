@@ -94,7 +94,7 @@ export default function LoginPage() {
             />
           </Field>
           {erro && (
-            <p role="alert" className="ef-t13" style={{ color: '#8F2A22' }}>
+            <p role="alert" className="ef-t13" style={{ color: 'var(--red-ink)' }}>
               {erro}
               {cooldown > 0
                 ? ` (${cooldown >= 60 ? `${Math.floor(cooldown / 60)}m ${cooldown % 60}s` : `${cooldown}s`})`

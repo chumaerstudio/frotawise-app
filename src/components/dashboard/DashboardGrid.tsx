@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Responsive, type Layout } from 'react-grid-layout';
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import GridLayout, { type Layout } from 'react-grid-layout';
 import { LayoutGrid, Plus, RotateCcw } from 'lucide-react';
 import { Btn } from '@/components/ui';
 import { BREAKPOINT_COLS, BREAKPOINT_WIDTHS, WIDGET_BOUNDS } from './presets';
@@ -26,18 +26,19 @@ interface DashboardGridProps {
   data: DashboardData;
   capabilities: UserCapabilities;
   isEditing: boolean;
-  onUpdateLgLayout: (nextLg: DashboardGridItem[]) => void;
+  locked: boolean;
+  onUpdateLayout: (items: DashboardGridItem[], bp: BreakpointKey) => void;
   onRemoveWidget: (id: WidgetId) => void;
-  onMoveWidget: (id: WidgetId, dir: 'up' | 'down' | 'left' | 'right') => void;
-  onResizeWidget: (id: WidgetId, dw: number, dh: number) => void;
+  onMoveWidget: (id: WidgetId, dir: 'up' | 'down' | 'left' | 'right', bp: BreakpointKey) => void;
+  onResizeWidget: (id: WidgetId, dw: number, dh: number, bp: BreakpointKey) => void;
   onReorderMobile: (id: WidgetId, delta: -1 | 1) => void;
   onOpenCatalog: () => void;
   onRestoreDefault: () => void;
   onEnterEdit: () => void;
 }
 
-const ROW_HEIGHT = 74;
-const GRID_MARGIN: [number, number] = [16, 16];
+const ROW_HEIGHT = 64;
+const GRID_MARGIN: [number, number] = [12, 12];
 const MOBILE_BREAKPOINT_PX = 640;
 
 export const DashboardGrid: React.FC<DashboardGridProps> = ({
@@ -45,7 +46,8 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
   data,
   capabilities,
   isEditing,
-  onUpdateLgLayout,
+  locked,
+  onUpdateLayout,
   onRemoveWidget,
   onMoveWidget,
   onResizeWidget,
@@ -55,37 +57,62 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
   onEnterEdit,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [containerWidth, setContainerWidth] = useState<number>(1160);
-  const [measured, setMeasured] = useState<boolean>(false);
-  const [currentBreakpoint, setCurrentBreakpoint] = useState<BreakpointKey>('lg');
+  const [containerWidth, setContainerWidth] = useState(0);
+  const currentBreakpoint: BreakpointKey = containerWidth >= BREAKPOINT_WIDTHS.lg ? 'lg'
+    : containerWidth >= BREAKPOINT_WIDTHS.md ? 'md' : 'sm';
 
-  useEffect(() => {
+  const empty = config.widgets.length === 0;
+  useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
-    const measure = () => {
-      const next = Math.round(el.getBoundingClientRect().width);
-      if (next > 0) {
-        setContainerWidth(next);
-        setMeasured(true);
+    // Uma única atualização de geometria por frame, inclusive durante a
+    // transição da sidebar. A última medida sempre vence; sem debounce que
+    // deixaria o grid atrasado em relação ao contêiner.
+    let frame: number | null = null;
+    let latestWidth = 0;
+    let committedWidth = 0;
+    let settleTimer: number | null = null;
+    const measure = (width: number, tracking = false) => {
+      const next = Math.round(width);
+      if (next <= 0 || next === committedWidth) return;
+      if (tracking && committedWidth > 0) {
+        // A geometria já acompanha a largura animada da sidebar. Não aplique
+        // uma segunda transição a cada pixel, que faria os cards perseguirem
+        // o contêiner com atraso. Volte ao motion normal quando estabilizar.
+        el.dataset.containerResizing = 'true';
+        if (settleTimer !== null) window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(() => {
+          delete el.dataset.containerResizing;
+          settleTimer = null;
+        }, 100);
       }
+      committedWidth = next;
+      setContainerWidth(previous => previous === next ? previous : next);
     };
-
-    measure();
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const next = Math.round(entry.contentRect.width);
-        if (next > 0) {
-          setContainerWidth(next);
-          setMeasured(true);
-        }
-      }
+    measure(el.getBoundingClientRect().width);
+    const ro = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      latestWidth = entry.contentRect.width;
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        measure(latestWidth, true);
+      });
     });
     ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    return () => {
+      ro.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      delete el.dataset.containerResizing;
+    };
+  }, [empty]);
 
-  const isMobileView = measured && containerWidth < MOBILE_BREAKPOINT_PX;
+  const isMobileView = containerWidth < MOBILE_BREAKPOINT_PX;
+  // KPIs compactos lado a lado apenas quando há largura suficiente.
+  // A edição permanece linear e não altera coordenadas persistidas.
+  const compactMobile = isMobileView && !isEditing && containerWidth >= 340;
 
   const responsiveLayouts = useMemo(() => deriveResponsiveLayouts(config), [config]);
 
@@ -113,58 +140,17 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
     };
   }, [responsiveLayouts]);
 
-  const lgById = useMemo(() => {
-    const map = new Map<WidgetId, DashboardGridItem>();
-    for (const item of responsiveLayouts.lg) {
-      map.set(item.i, item);
-    }
-    return map;
-  }, [responsiveLayouts.lg]);
+  const activeItems = responsiveLayouts[currentBreakpoint];
+  const activeById = useMemo(() => new Map(activeItems.map(item => [item.i, item])), [activeItems]);
+  const orderedWidgets = useMemo(() => sortLayoutVisualOrder(
+    isMobileView ? config.layouts.xs ?? responsiveLayouts.lg : activeItems
+  ).map(item => item.i), [isMobileView, config.layouts.xs, responsiveLayouts.lg, activeItems]);
 
-  const orderedWidgets = useMemo(
-    () => sortLayoutVisualOrder(responsiveLayouts.lg).map((item) => item.i),
-    [responsiveLayouts.lg]
-  );
-
-  // Converte a mudança interativa de arrasto/redimensionamento de volta para a grade de 12 colunas (`lg`),
-  // preservando a fidelidade no desktop sem nunca sobrescrever ao apenas redimensionar a janela.
-  const commitInteractiveLayout = useCallback(
-    (layout: Layout[]) => {
-      if (!isEditing) return;
-      const activeCols = BREAKPOINT_COLS[currentBreakpoint] || 12;
-      const nextLg: DashboardGridItem[] = [];
-
-      for (const item of layout) {
-        if (!isValidWidgetId(item.i)) continue;
-        const b = WIDGET_BOUNDS[item.i];
-        if (activeCols === 12) {
-          nextLg.push({
-            i: item.i,
-            x: Math.max(0, Math.min(12 - item.w, Math.round(item.x))),
-            y: Math.max(0, Math.round(item.y)),
-            w: Math.max(b.minW, Math.min(b.maxW, Math.round(item.w))),
-            h: Math.max(b.minH, Math.min(b.maxH, Math.round(item.h))),
-          });
-        } else {
-          const scale = 12 / activeCols;
-          const scaledW = Math.max(b.minW, Math.min(b.maxW, Math.round(item.w * scale)));
-          const scaledX = Math.max(0, Math.min(12 - scaledW, Math.round(item.x * scale)));
-          nextLg.push({
-            i: item.i,
-            x: scaledX,
-            y: Math.max(0, Math.round(item.y)),
-            w: scaledW,
-            h: Math.max(b.minH, Math.min(b.maxH, Math.round(item.h))),
-          });
-        }
-      }
-
-      if (nextLg.length > 0) {
-        onUpdateLgLayout(nextLg);
-      }
-    },
-    [isEditing, currentBreakpoint, onUpdateLgLayout]
-  );
+  const commitInteractiveLayout = useCallback((layout: Layout[]) => {
+    if (!isEditing || locked) return;
+    const items = layout.flatMap(({ i, x, y, w, h }) => isValidWidgetId(i) ? [{ i, x, y, w, h }] : []);
+    onUpdateLayout(items, currentBreakpoint);
+  }, [currentBreakpoint, isEditing, locked, onUpdateLayout]);
 
   const renderWidgetItem = (widgetId: WidgetId, mobileIndex?: number) => {
     const entry = WIDGET_REGISTRY[widgetId];
@@ -179,8 +165,8 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
         ? data.financialError || 'Consolidado financeiro indisponível no momento.'
         : null;
 
-    const lgItem = lgById.get(widgetId);
-    const canGrowW = lgItem ? lgItem.w < entry.bounds.maxW : false;
+    const lgItem = activeById.get(widgetId);
+    const canGrowW = lgItem ? lgItem.w < Math.min(BREAKPOINT_COLS[currentBreakpoint], entry.bounds.maxW) : false;
     const canShrinkW = lgItem ? lgItem.w > entry.bounds.minW : false;
 
     return (
@@ -189,13 +175,16 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
         title={entry.name}
         isEditing={isEditing}
         isMobileView={isMobileView}
+        locked={locked}
         scopeBadge={scopeBadge}
         loading={widgetLoading}
         error={widgetError}
         onRetry={isFinancial ? data.retryFinancialSummary : undefined}
         onRemove={onRemoveWidget}
-        onMove={onMoveWidget}
-        onResize={onResizeWidget}
+        onMove={(id, dir) => onMoveWidget(id, dir, currentBreakpoint)}
+        onResize={(id, dw, dh) => onResizeWidget(id, dw, dh, currentBreakpoint)}
+        canGrowH={!!lgItem && lgItem.h < entry.bounds.maxH}
+        canShrinkH={!!lgItem && lgItem.h > entry.bounds.minH}
         onReorderMobile={onReorderMobile}
         canMoveUp={mobileIndex !== undefined ? mobileIndex > 0 : true}
         canMoveDown={
@@ -250,38 +239,32 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
       className={`ef-dash-grid-wrap ${isEditing ? 'is-editing' : ''}`}
       data-testid="dashboard-grid"
     >
-      {isMobileView ? (
-        <div className="ef-dash-mobile-stack">
+      {containerWidth === 0 ? null : isMobileView ? (
+        <div className={`ef-dash-mobile-stack${compactMobile ? ' is-compact' : ''}`}>
           {orderedWidgets.map((widgetId, idx) => (
-            <div key={widgetId} className="ef-dash-mobile-item">
+            <div key={widgetId} className={`ef-dash-mobile-item${WIDGET_REGISTRY[widgetId].previewKind === 'kpi' ? ' is-kpi' : ''}`}>
               {renderWidgetItem(widgetId, idx)}
             </div>
           ))}
         </div>
       ) : (
-        <Responsive
+        <GridLayout
           className="ef-rgl-layout"
           width={containerWidth}
-          layouts={rglLayouts}
-          breakpoints={BREAKPOINT_WIDTHS}
-          cols={BREAKPOINT_COLS}
+          layout={rglLayouts[currentBreakpoint]}
+          cols={BREAKPOINT_COLS[currentBreakpoint]}
           rowHeight={ROW_HEIGHT}
           margin={GRID_MARGIN}
           containerPadding={[0, 0]}
           compactType="vertical"
           preventCollision={false}
-          isDraggable={isEditing}
-          isResizable={isEditing}
+          isDraggable={isEditing && !locked}
+          isResizable={isEditing && !locked}
           isBounded
           useCSSTransforms
           draggableHandle=".ef-widget-drag-handle"
           draggableCancel=".ef-no-drag,button,a,input,select,textarea,table,.recharts-wrapper"
           resizeHandles={['se', 'e', 's']}
-          onBreakpointChange={(bp) => {
-            if (bp === 'lg' || bp === 'md' || bp === 'sm' || bp === 'xs') {
-              setCurrentBreakpoint(bp);
-            }
-          }}
           onDragStop={(layout) => commitInteractiveLayout(layout)}
           onResizeStop={(layout) => commitInteractiveLayout(layout)}
         >
@@ -290,7 +273,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
               {renderWidgetItem(widgetId)}
             </div>
           ))}
-        </Responsive>
+        </GridLayout>
       )}
     </div>
   );

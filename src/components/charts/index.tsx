@@ -47,12 +47,12 @@ export const ExpensesByVehicleBarChart: React.FC<{
         </Btn>
       </SectionHead>
       <div className={embedded ? 'flex-1 min-h-[210px] p-4' : 'h-64 p-4'}>
-        <ResponsiveContainer width="100%" height="100%">
+        <ResponsiveContainer debounce={50} width="100%" height="100%">
           <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} barGap={4}>
             <CartesianGrid strokeDasharray="3 3" stroke={C.grid} vertical={false} />
             <XAxis dataKey="placa" tick={{ fontSize: 12, fill: C.tick }} axisLine={false} tickLine={false} />
             <YAxis tick={{ fontSize: 12, fill: C.tick }} axisLine={false} tickLine={false} />
-            <Tooltip
+            <Tooltip isAnimationActive={false}
               formatter={(v: number) => formatCurrency(v)}
               contentStyle={tip}
               itemStyle={{ color: C.tipC }}
@@ -60,8 +60,8 @@ export const ExpensesByVehicleBarChart: React.FC<{
               cursor={{ fill: 'rgba(14,124,123,.06)' }}
             />
             <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-            <Bar dataKey="Manutencao" name="Manutenções" fill={C.bar} radius={[6, 6, 0, 0]} />
-            <Bar dataKey="Multas" name="Multas" fill="#C8372D" radius={[6, 6, 0, 0]} />
+            <Bar isAnimationActive={false} dataKey="Manutencao" name="Manutenções" fill={C.bar} radius={[6, 6, 0, 0]} />
+            <Bar isAnimationActive={false} dataKey="Multas" name="Multas" fill="#C8372D" radius={[6, 6, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -108,9 +108,9 @@ export const TiresPortfolioDonutChart: React.FC<{
             pneus
           </div>
         </div>
-        <ResponsiveContainer width="100%" height="100%">
+        <ResponsiveContainer debounce={50} width="100%" height="100%">
           <PieChart>
-            <Pie
+            <Pie isAnimationActive={false}
               data={pieData}
               dataKey="value"
               nameKey="name"
@@ -121,11 +121,11 @@ export const TiresPortfolioDonutChart: React.FC<{
               paddingAngle={3}
               stroke="none"
             >
-              {pieData.map((e, i) => (
-                <Cell key={i} fill={e.color} />
+              {pieData.map((e) => (
+                <Cell key={e.name} fill={e.color} />
               ))}
             </Pie>
-            <Tooltip contentStyle={tip} itemStyle={{ color: C.tipC }} labelStyle={{ color: C.tipC }} />
+            <Tooltip isAnimationActive={false} contentStyle={tip} itemStyle={{ color: C.tipC }} labelStyle={{ color: C.tipC }} />
             <Legend verticalAlign="bottom" iconType="circle" wrapperStyle={{ fontSize: 12 }} />
           </PieChart>
         </ResponsiveContainer>
@@ -154,7 +154,7 @@ export const MaintenanceByCategoryBarChart: React.FC<{
 
   return (
     <div className={embedded ? 'flex-1 min-h-[190px] p-4' : 'h-64 p-4'}>
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer debounce={50} width="100%" height="100%">
         <BarChart
           data={data}
           layout="vertical"
@@ -175,14 +175,14 @@ export const MaintenanceByCategoryBarChart: React.FC<{
             axisLine={false}
             tickLine={false}
           />
-          <Tooltip
+          <Tooltip isAnimationActive={false}
             formatter={(v: number) => formatCurrency(v)}
             contentStyle={tip}
             itemStyle={{ color: C.tipC }}
             labelStyle={{ color: C.tipC }}
             cursor={{ fill: 'rgba(24,179,137,.08)' }}
           />
-          <Bar dataKey="valor" name="Gasto" fill="#18B389" radius={[0, 6, 6, 0]} />
+          <Bar isAnimationActive={false} dataKey="valor" name="Gasto" fill="#18B389" radius={[0, 6, 6, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </div>

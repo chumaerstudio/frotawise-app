@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { usePresence } from './usePresence';
+import { useDialog } from './useDialog';
 import { createPortal } from 'react-dom';
 import { X, Search, LoaderCircle, LucideIcon } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
@@ -100,41 +102,23 @@ export const Modal: React.FC<{
   onClose: () => void;
   children: React.ReactNode;
   wide?: boolean;
-}> = ({ title, onClose, children, wide }) => {
+  open?: boolean;
+}> = ({ title, onClose, children, wide, open = true }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useEffect(() => {
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const priorOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const raf = requestAnimationFrame(() => {
-      const first = dialogRef.current?.querySelector<HTMLElement>('[autofocus], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)');
-      first?.focus();
-    });
-    const h = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); closeRef.current(); }
-      if (e.key !== 'Tab') return;
-      const focusables = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])') || []);
-      if (!focusables.length) { e.preventDefault(); return; }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-    };
-    window.addEventListener('keydown', h);
-    return () => { cancelAnimationFrame(raf); document.body.style.overflow = priorOverflow; window.removeEventListener('keydown', h); previousFocus?.focus(); };
-  }, []);
+  const present = usePresence(open, 160);
+  useDialog(dialogRef, present, onClose);
+  if (!present) return null;
 
   const overlay = (
     <div
+      data-closing={!open || undefined}
       className="ef-modal-overlay fixed inset-0 flex items-center justify-center p-3 sm:p-5 ef-fade"
       style={{ background: 'rgba(6,16,32,.47)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)' }}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
-        ref={dialogRef}
+        ref={dialogRef} tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -161,38 +145,23 @@ export const Modal: React.FC<{
   return root ? createPortal(overlay, root) : overlay;
 };
 
-export const Drawer: React.FC<{ onClose: () => void; children: React.ReactNode }> = ({
+export const Drawer: React.FC<{ onClose: () => void; children: React.ReactNode; open?: boolean; label?: string }> = ({
   onClose,
-  children,
+  children, open = true, label = 'Detalhes',
 }) => {
   const drawerRef = useRef<HTMLElement>(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useEffect(() => {
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    drawerRef.current?.querySelector<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled)')?.focus();
-    const h = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); closeRef.current(); return; }
-      if (e.key !== 'Tab') return;
-      const focusable = Array.from(drawerRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),[tabindex]:not([tabindex="-1"])') || []);
-      if (!focusable.length) { e.preventDefault(); return; }
-      const first = focusable[0], last = focusable[focusable.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-    };
-    window.addEventListener('keydown', h);
-    return () => { window.removeEventListener('keydown', h); document.body.style.overflow = previousOverflow; previousFocus?.focus(); };
-  }, []);
+  const present = usePresence(open, 240);
+  useDialog(drawerRef, present, onClose);
+  if (!present) return null;
 
   const overlay = (
     <div
+      data-closing={!open || undefined}
       className="ef-drawer-overlay fixed inset-0 ef-fade"
       style={{ background: 'rgba(6,16,32,.45)' }}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <aside ref={drawerRef} role="dialog" aria-label="Detalhes" aria-modal="true" className="ef-drawer">
+      <aside ref={drawerRef} tabIndex={-1} role="dialog" aria-label={label} aria-modal="true" className="ef-drawer">
         {children}
       </aside>
     </div>
@@ -235,28 +204,31 @@ export const PageSkeleton: React.FC<{ label?: string }> = ({ label = 'Carregando
   </div>
 );
 
-export function useCount(to: number, ms = 900) {
-  const [v, setV] = useState(0);
+export function useCount(to: number, ms?: number): number;
+export function useCount(to: number | null, ms?: number): number | null;
+export function useCount(to: number | null, ms = 200) {
+  const [value, setValue] = useState(to);
+  const displayed = useRef(to);
   useEffect(() => {
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    ) {
-      setV(to);
+    const from = displayed.current;
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = (next: number | null) => { displayed.current = next; setValue(next); };
+    if (to === null || from === null || from === to || media.matches || ms <= 0) {
+      update(to);
       return;
     }
     let raf: number;
-    let start: number | undefined;
-    const f = (t: number) => {
-      start = start ?? t;
-      const p = Math.min(1, (t - start) / ms);
-      setV(to * (1 - Math.pow(1 - p, 3)));
-      if (p < 1) raf = requestAnimationFrame(f);
+    const start = performance.now();
+    const frame = (time: number) => {
+      const p = Math.min(1, Math.max(0, (time - start) / ms));
+      if (p === 1 || media.matches) { update(to); return; }
+      update(from + (to - from) * (1 - (1 - p) ** 3));
+      raf = requestAnimationFrame(frame);
     };
-    raf = requestAnimationFrame(f);
+    raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
   }, [to, ms]);
-  return v;
+  return to === null ? null : value ?? to;
 }
 
 export const Kpi: React.FC<{

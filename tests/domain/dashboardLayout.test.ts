@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   addWidgetToConfig,
   configsEqual,
+  normalizeConfigForSave,
+  sortLayoutVisualOrder,
   deriveResponsiveLayouts,
   moveWidgetByStep,
   removeWidgetFromConfig,
@@ -98,4 +100,25 @@ describe('dashboard layout utilities', () => {
     expect(reordered.widgets[0]).toBe('operational_pending');
     expect(configsEqual(reordered, DEFAULT_DASHBOARD_CONFIG)).toBe(false);
   });
+  it('saves the mobile order independently and restores each edited breakpoint', () => {
+    const initial = DASHBOARD_PRESETS.visao_executiva.config;
+    let config = reorderWidgetsMobile(initial, 'overdue_payments', -1);
+    config = resizeWidgetByStep(config, 'monthly_operating_cost', -1, 1, 'md');
+    config = moveWidgetByStep(config, 'fleet_operating', 'down', 'sm');
+    config = normalizeConfigForSave(config);
+    expect(config.layouts.lg).toEqual(initial.layouts.lg);
+    expect(sortLayoutVisualOrder(config.layouts.xs!)[0].i).toBe('overdue_payments');
+    expect(deriveResponsiveLayouts(JSON.parse(JSON.stringify(config)))).toEqual(config.layouts);
+    const changed = addWidgetToConfig(removeWidgetFromConfig(config, 'fleet_operating'), 'running_trips');
+    for (const [bp, items] of Object.entries(changed.layouts)) {
+      const cols = { lg: 12, md: 10, sm: 6, xs: 4 }[bp]!;
+      expect(items.map(item => item.i).sort()).toEqual([...changed.widgets].sort());
+      for (const item of items) {
+        expect(item.x + item.w).toBeLessThanOrEqual(cols);
+        expect(items.some(other => other.i !== item.i && item.x < other.x + other.w && other.x < item.x + item.w
+          && item.y < other.y + other.h && other.y < item.y + item.h)).toBe(false);
+      }
+    }
+  });
+
 });

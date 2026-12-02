@@ -115,78 +115,44 @@ export function useDashboardData(activeWidgets: WidgetId[]) {
   );
 
   // Estado dedicado da consolidação financeira server-side (nunca cai silenciosamente para cálculo incompleto no modo API).
-  const [remoteSummary, setRemoteSummary] = useState<CentrosCustoConsolidado | null>(
-    () => (liveMode && periodo === currentMonth ? bootstrapSummary : null)
-  );
-  const [financialStatus, setFinancialStatus] = useState<FinancialSummaryStatus>(() => {
-    if (!liveMode) return 'ready';
-    if (!capabilities.canAccessDashboard) return 'idle';
-    if (periodo === currentMonth && bootstrapSummary) return 'ready';
-    return needsFinancialSummary ? 'loading' : 'idle';
-  });
-  const [financialError, setFinancialError] = useState<string | null>(null);
+  const queryKey = JSON.stringify([usuario?.tenantId, usuario?.id, periodo, centroCustoFiltro]);
+  const enabled = liveMode && capabilities.canAccessDashboard && needsFinancialSummary;
+  const bootstrap = enabled && centroCustoFiltro === 'todos' && periodo === currentMonth &&
+    bootstrapSummary?.periodo === periodo ? bootstrapSummary : null;
+  const [response, setResponse] = useState<{
+    key: string;
+    summary?: CentrosCustoConsolidado;
+    error?: string;
+  } | null>(null);
+  const current = enabled && response?.key === queryKey ? response : null;
+  const remoteSummary = bootstrap ?? current?.summary ?? null;
+  const financialError = current?.error ?? null;
+  const financialStatus: FinancialSummaryStatus = !liveMode ? 'ready' : !enabled ? 'idle'
+    : remoteSummary ? 'ready' : financialError ? 'error' : 'loading';
   const summaryGen = useRef(0);
   const summaryAbort = useRef<AbortController | null>(null);
 
   const fetchFinancialSummary = useCallback(async () => {
     summaryAbort.current?.abort();
     const gen = ++summaryGen.current;
-
-    if (!liveMode) {
-      setFinancialStatus('ready');
-      setFinancialError(null);
-      return;
-    }
-    if (!capabilities.canAccessDashboard || !needsFinancialSummary) {
-      setFinancialStatus('idle');
-      setFinancialError(null);
-      return;
-    }
-
-    // Reutiliza o resumo do bootstrap quando for o mês atual sem filtro específico e já estiver carregado.
-    if (
-      periodo === currentMonth &&
-      centroCustoFiltro === 'todos' &&
-      bootstrapSummary &&
-      bootstrapSummary.periodo === currentMonth
-    ) {
-      setRemoteSummary(bootstrapSummary);
-      setFinancialStatus('ready');
-      setFinancialError(null);
-      return;
-    }
+    if (!enabled || bootstrap) return;
 
     const controller = new AbortController();
     summaryAbort.current = controller;
-    setFinancialStatus('loading');
-    setFinancialError(null);
+    setResponse({ key: queryKey });
 
     try {
       const data = await dashboardService.getCentrosCustoConsolidado(
         { periodo, centroCustoId: centroCustoFiltro },
         controller.signal
       );
-      if (gen !== summaryGen.current) return;
-      setRemoteSummary(data);
-      setFinancialStatus('ready');
-      setFinancialError(null);
+      if (controller.signal.aborted || gen !== summaryGen.current) return;
+      setResponse({ key: queryKey, summary: data });
     } catch (err: unknown) {
       if (controller.signal.aborted || gen !== summaryGen.current) return;
-      setRemoteSummary(null);
-      setFinancialStatus('error');
-      setFinancialError(
-        friendlyError(err, 'Não foi possível carregar o consolidado financeiro do período.')
-      );
+      setResponse({ key: queryKey, error: friendlyError(err, 'Não foi possível carregar o consolidado financeiro do período.') });
     }
-  }, [
-    liveMode,
-    capabilities.canAccessDashboard,
-    needsFinancialSummary,
-    periodo,
-    currentMonth,
-    centroCustoFiltro,
-    bootstrapSummary,
-  ]);
+  }, [bootstrap, enabled, periodo, centroCustoFiltro, queryKey]);
 
   useEffect(() => {
     void fetchFinancialSummary();
@@ -199,9 +165,7 @@ export function useDashboardData(activeWidgets: WidgetId[]) {
     const onRevoked = () => {
       summaryAbort.current?.abort();
       summaryGen.current += 1;
-      setRemoteSummary(null);
-      setFinancialStatus('idle');
-      setFinancialError(null);
+      setResponse(null);
     };
     window.addEventListener('frotawise:dashboard-revoked', onRevoked);
     return () => window.removeEventListener('frotawise:dashboard-revoked', onRevoked);
@@ -327,19 +291,19 @@ export function useDashboardData(activeWidgets: WidgetId[]) {
     [dashboardMaintenancesPeriod]
   );
 
-  const dashboardExpensesByVehicleData = useMemo(
-    () =>
-      dashboardVehicles.map((v) => ({
-        placa: v.placa,
-        Manutencao: dashboardMaintenancesPeriod
-          .filter((m) => m.veiculoId === v.id)
-          .reduce((sum, m) => sum + (Number(m.valor) || 0), 0),
-        Multas: dashboardFinesPeriod
-          .filter((f) => f.veiculoId === v.id)
-          .reduce((sum, f) => sum + (Number(f.valor) || 0), 0),
-      })),
-    [dashboardVehicles, dashboardMaintenancesPeriod, dashboardFinesPeriod]
-  );
+  const dashboardExpensesByVehicleData = useMemo(() => {
+    const maintenance = new Map<string, number>();
+    const fines = new Map<string, number>();
+    for (const row of dashboardMaintenancesPeriod) {
+      maintenance.set(row.veiculoId, (maintenance.get(row.veiculoId) ?? 0) + (Number(row.valor) || 0));
+    }
+    for (const row of dashboardFinesPeriod) {
+      fines.set(row.veiculoId, (fines.get(row.veiculoId) ?? 0) + (Number(row.valor) || 0));
+    }
+    return dashboardVehicles.map(v => ({
+      placa: v.placa, Manutencao: maintenance.get(v.id) ?? 0, Multas: fines.get(v.id) ?? 0,
+    }));
+  }, [dashboardVehicles, dashboardMaintenancesPeriod, dashboardFinesPeriod]);
 
   const dashboardFuelStats = useMemo(() => {
     const rows = fuelStats.porVeiculo.filter((row) => vehicleIdsDoCentro.has(row.v.id));
@@ -609,7 +573,7 @@ export function useDashboardData(activeWidgets: WidgetId[]) {
     [dashboardMaintenancesPeriod, dashboardFuelingsPeriod, dashboardFinesPeriod, dashboardVehicles]
   );
 
-  return {
+  return useMemo(() => ({
     today,
     currentMonth,
     periodo,
@@ -647,7 +611,15 @@ export function useDashboardData(activeWidgets: WidgetId[]) {
     financialStatus,
     financialError,
     retryFinancialSummary: fetchFinancialSummary,
-  };
+  }), [
+    today, currentMonth, periodo, setPeriodo, periodOptions,
+    centroCustoFiltro, setCentroCustoFiltro, filterableCentros, company, theme,
+    liveMode, vehicles, dashboardVehicles, dashboardTires, dashboardStockTires,
+    dashboardTireAlerts, dashboardPreventiveList, dashboardPreventiveAlerts, dashboardMaintenancesPeriod, dashboardMaintByCategory,
+    dashboardTotalMaintenanceCost, dashboardExpensesByVehicleData, dashboardFuelStats, overdueBills, runningTrips,
+    priorities, recentEvents, monthOperatingCost, centroCustoResumo, semCentroRow,
+    showSemCentroRow, financialStatus, financialError, remoteSummary, fetchFinancialSummary,
+  ]);
 }
 
 export type DashboardData = ReturnType<typeof useDashboardData>;

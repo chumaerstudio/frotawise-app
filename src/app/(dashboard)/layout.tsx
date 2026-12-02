@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useState, useEffect, useRef, useMemo } from 'react';
+import React, { Suspense, useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
@@ -225,7 +225,22 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('frotawise-density-change', change);
   }, []);
 
+  const mainRef = useRef<HTMLDivElement>(null);
+  const previousMainLeft = useRef<number | null>(null);
+  const slide = useRef<Animation | null>(null);
+  useLayoutEffect(() => {
+    const el = mainRef.current;
+    const left = previousMainLeft.current;
+    previousMainLeft.current = null;
+    if (!el || left === null || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const delta = left - el.getBoundingClientRect().left;
+    slide.current = el.animate([{ transform: `translateX(${delta}px)` }, { transform: 'none' }],
+      { duration: 220, easing: 'cubic-bezier(.2,.75,.25,1)' });
+    return () => slide.current?.cancel();
+  }, [sidebarCollapsed]);
+
   const toggleSidebar = () => {
+    previousMainLeft.current = mainRef.current?.getBoundingClientRect().left ?? null;
     setSidebarCollapsed((prev) => {
       const next = !prev;
       try {
@@ -279,7 +294,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
         {
           href: '/',
           label: 'Dashboard',
-          sub: 'Indicadores consolidados, alertas e painel personalizável',
+          sub: '',
           icon: LayoutDashboard,
           badge: tireAlerts.length || null,
           group: 'Início' as const,
@@ -651,7 +666,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      <div className="ef-main">
+      <div ref={mainRef} className="ef-main">
         <header
           className="ef-topbar px-6 py-4 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-30"
           style={{

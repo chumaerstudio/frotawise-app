@@ -4,6 +4,8 @@ import React from 'react';
 import {
   AlertCircle,
   ArrowDown,
+  ArrowUpFromLine,
+  ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
@@ -13,6 +15,7 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
+import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { Btn, cx } from '@/components/ui';
 import type { WidgetId } from './types';
 
@@ -21,6 +24,7 @@ interface WidgetShellProps {
   title: string;
   isEditing: boolean;
   isMobileView: boolean;
+  locked: boolean;
   scopeBadge?: string | null;
   loading?: boolean;
   error?: string | null;
@@ -31,6 +35,8 @@ interface WidgetShellProps {
   onReorderMobile?: (id: WidgetId, delta: -1 | 1) => void;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
+  canGrowH?: boolean;
+  canShrinkH?: boolean;
   canGrowW?: boolean;
   canShrinkW?: boolean;
   children: React.ReactNode;
@@ -41,6 +47,7 @@ export const WidgetShell: React.FC<WidgetShellProps> = ({
   title,
   isEditing,
   isMobileView,
+  locked,
   scopeBadge,
   loading,
   error,
@@ -51,12 +58,47 @@ export const WidgetShell: React.FC<WidgetShellProps> = ({
   onReorderMobile,
   canMoveUp = true,
   canMoveDown = true,
+  canGrowH,
+  canShrinkH,
   canGrowW = true,
   canShrinkW = true,
   children,
 }) => {
+  const card = React.useRef<HTMLElement>(null);
+  const remove = () => {
+    if (locked) return;
+    const el = card.current;
+    if (el && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const box = el.getBoundingClientRect();
+      const ghost = el.cloneNode(true) as HTMLElement;
+      ghost.inert = true;
+      ghost.removeAttribute('data-widget-id');
+      ghost.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+      ghost.setAttribute('aria-hidden', 'true');
+      Object.assign(ghost.style, { position: 'fixed', top: box.top + 'px', left: box.left + 'px',
+        width: box.width + 'px', height: box.height + 'px', pointerEvents: 'none', zIndex: '40' });
+      el.closest('.ef-shell')?.appendChild(ghost);
+      const animation = ghost.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(.98)' }], { duration: 160, easing: 'ease-out' });
+      animation.onfinish = animation.oncancel = () => ghost.remove();
+    }
+    document.querySelector<HTMLButtonElement>('[data-testid="btn-adicionar-widgets"]')?.focus({ preventScroll: true });
+    onRemove?.(widgetId);
+  };
+  const actions: RowAction[] = [
+    { label: 'Mover para cima', icon: ArrowUp, disabled: !canMoveUp, onClick: () => isMobileView ? onReorderMobile?.(widgetId, -1) : onMove?.(widgetId, 'up') },
+    { label: 'Mover para baixo', icon: ArrowDown, disabled: !canMoveDown, onClick: () => isMobileView ? onReorderMobile?.(widgetId, 1) : onMove?.(widgetId, 'down') },
+  ];
+  if (!isMobileView) actions.push(
+    { label: 'Mover para a esquerda', icon: ArrowLeft, onClick: () => onMove?.(widgetId, 'left') },
+    { label: 'Mover para a direita', icon: ArrowRight, onClick: () => onMove?.(widgetId, 'right') },
+    { label: 'Reduzir largura', icon: Minimize2, disabled: !canShrinkW, onClick: () => onResize?.(widgetId, -1, 0) },
+    { label: 'Ampliar largura', icon: Maximize2, disabled: !canGrowW, onClick: () => onResize?.(widgetId, 1, 0) },
+    { label: 'Reduzir altura', icon: ArrowDownToLine, disabled: !canShrinkH, onClick: () => onResize?.(widgetId, 0, -1) },
+    { label: 'Ampliar altura', icon: ArrowUpFromLine, disabled: !canGrowH, onClick: () => onResize?.(widgetId, 0, 1) },
+  );
+  actions.push({ label: 'Remover widget', icon: Trash2, danger: true, onClick: remove });
   return (
-    <article
+    <article ref={card}
       className={cx(
         'card ef-widget-card',
         isEditing && 'is-editing'
@@ -66,108 +108,12 @@ export const WidgetShell: React.FC<WidgetShellProps> = ({
     >
       {isEditing && (
         <div className="ef-widget-editbar">
-          <div
-            className="ef-widget-drag-handle"
-            title="Arraste para reposicionar este widget"
-            aria-label={`Mover ${title}`}
-          >
-            <GripVertical size={15} aria-hidden="true" />
-            <span className="ef-widget-edit-title">{title}</span>
-          </div>
-          <div className="ef-widget-edit-actions ef-no-drag" role="group" aria-label={`Controles de layout para ${title}`}>
-            {isMobileView ? (
-              <>
-                <button
-                  type="button"
-                  className="ef-wctrl"
-                  disabled={!canMoveUp}
-                  title="Mover para cima"
-                  aria-label={`Mover ${title} para cima`}
-                  onClick={() => onReorderMobile?.(widgetId, -1)}
-                >
-                  <ArrowUp size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="ef-wctrl"
-                  disabled={!canMoveDown}
-                  title="Mover para baixo"
-                  aria-label={`Mover ${title} para baixo`}
-                  onClick={() => onReorderMobile?.(widgetId, 1)}
-                >
-                  <ArrowDown size={13} />
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="ef-wctrl"
-                  title="Mover para a esquerda (teclado)"
-                  aria-label={`Mover ${title} para a esquerda`}
-                  onClick={() => onMove?.(widgetId, 'left')}
-                >
-                  <ArrowLeft size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="ef-wctrl"
-                  title="Mover para a direita (teclado)"
-                  aria-label={`Mover ${title} para a direita`}
-                  onClick={() => onMove?.(widgetId, 'right')}
-                >
-                  <ArrowRight size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="ef-wctrl"
-                  title="Mover para cima (teclado)"
-                  aria-label={`Mover ${title} para cima`}
-                  onClick={() => onMove?.(widgetId, 'up')}
-                >
-                  <ArrowUp size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="ef-wctrl"
-                  title="Mover para baixo (teclado)"
-                  aria-label={`Mover ${title} para baixo`}
-                  onClick={() => onMove?.(widgetId, 'down')}
-                >
-                  <ArrowDown size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="ef-wctrl"
-                  disabled={!canShrinkW}
-                  title="Reduzir largura"
-                  aria-label={`Reduzir largura de ${title}`}
-                  onClick={() => onResize?.(widgetId, -1, 0)}
-                >
-                  <Minimize2 size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="ef-wctrl"
-                  disabled={!canGrowW}
-                  title="Ampliar largura"
-                  aria-label={`Ampliar largura de ${title}`}
-                  onClick={() => onResize?.(widgetId, 1, 0)}
-                >
-                  <Maximize2 size={13} />
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              className="ef-wctrl ef-wctrl-remove"
-              title="Remover widget do Dashboard"
-              aria-label={`Remover ${title} do Dashboard`}
-              onClick={() => onRemove?.(widgetId)}
-            >
-              <Trash2 size={13} />
-            </button>
-          </div>
+          {isMobileView ? <span /> : (
+            <div className="ef-widget-drag-handle" title={`Arrastar ${title}`}>
+              <GripVertical size={17} aria-hidden="true" />
+            </div>
+          )}
+          <RowActionsMenu label={`Ações de layout de ${title}`} actions={actions} disabled={locked} />
         </div>
       )}
 

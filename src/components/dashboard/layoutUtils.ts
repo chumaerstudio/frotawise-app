@@ -1,3 +1,4 @@
+import { compact } from 'react-grid-layout/build/utils';
 import { BREAKPOINT_COLS, DEFAULT_DASHBOARD_CONFIG, WIDGET_BOUNDS } from './presets';
 import type {
   BreakpointKey,
@@ -7,6 +8,12 @@ import type {
 } from './types';
 
 const ALLOWED_WIDGET_SET = new Set<string>(Object.keys(WIDGET_BOUNDS));
+
+const breakpoints = Object.keys(BREAKPOINT_COLS) as BreakpointKey[];
+
+function compactItems(items: DashboardGridItem[], cols: number): DashboardGridItem[] {
+  return compact(items, 'vertical', cols).map(({ i, x, y, w, h }) => ({ i, x, y, w, h }));
+}
 
 export function isValidWidgetId(value: string): value is WidgetId {
   return ALLOWED_WIDGET_SET.has(value);
@@ -88,12 +95,11 @@ export function deriveResponsiveLayouts(
       byId.set(item.i, clampItem(item, 12));
     }
   }
-  const lg: DashboardGridItem[] = [];
+  // Preserve the persisted desktop order independently of the mobile widget order.
+  // Mobile reordering changes config.widgets, but must not reorder the lg layout.
+  const lg: DashboardGridItem[] = Array.from(byId.values());
   for (const wid of validWidgets) {
-    const existing = byId.get(wid);
-    if (existing) {
-      lg.push(existing);
-    } else {
+    if (!byId.has(wid)) {
       lg.push(findFirstOpenSlot(lg, wid, 12));
     }
   }
@@ -139,10 +145,10 @@ export function deriveResponsiveLayouts(
   };
 
   return {
-    lg,
-    md: packForCols(BREAKPOINT_COLS.md),
-    sm: packForCols(BREAKPOINT_COLS.sm),
-    xs: packForCols(BREAKPOINT_COLS.xs),
+    lg: compactItems(lg, 12),
+    md: config.layouts.md ?? packForCols(BREAKPOINT_COLS.md),
+    sm: config.layouts.sm ?? packForCols(BREAKPOINT_COLS.sm),
+    xs: config.layouts.xs ?? packForCols(BREAKPOINT_COLS.xs),
   };
 }
 
@@ -154,19 +160,21 @@ export function sanitizeIncomingConfig(raw: unknown): DashboardLayoutConfig {
   const widgets = Array.isArray(src.widgets)
     ? Array.from(new Set(src.widgets.filter((id): id is WidgetId => typeof id === 'string' && isValidWidgetId(id))))
     : [];
-  const rawLg = Array.isArray(src.layouts?.lg) ? src.layouts.lg : [];
-  const lg: DashboardGridItem[] = [];
-  const seen = new Set<WidgetId>();
-  for (const item of rawLg) {
-    if (!item || typeof item !== 'object') continue;
-    if (!isValidWidgetId(item.i) || !widgets.includes(item.i) || seen.has(item.i)) continue;
-    seen.add(item.i);
-    lg.push(clampItem(item, 12));
-  }
-  for (const wid of widgets) {
-    if (!seen.has(wid)) {
-      lg.push(findFirstOpenSlot(lg, wid, 12));
+  const layouts: DashboardLayoutConfig['layouts'] = {};
+  for (const bp of breakpoints) {
+    const rawItems = src.layouts?.[bp];
+    if (bp !== 'lg' && !Array.isArray(rawItems)) continue;
+    const cols = BREAKPOINT_COLS[bp];
+    const items: DashboardGridItem[] = [];
+    for (const item of Array.isArray(rawItems) ? rawItems : []) {
+      if (!item || !widgets.includes(item.i) || items.some(other => other.i === item.i)) continue;
+      if (![item.x, item.y, item.w, item.h].every(Number.isFinite)) continue;
+      items.push(clampItem(item, cols));
     }
+    for (const id of widgets) {
+      if (!items.some(item => item.i === id)) items.push(findFirstOpenSlot(items, id, cols));
+    }
+    layouts[bp] = compactItems(items, cols);
   }
   const preset =
     src.preset === 'padrao' ||
@@ -180,74 +188,48 @@ export function sanitizeIncomingConfig(raw: unknown): DashboardLayoutConfig {
     schemaVersion: 1,
     preset,
     widgets,
-    layouts: { lg },
+    layouts,
   };
 }
 
 export function normalizeConfigForSave(config: DashboardLayoutConfig): DashboardLayoutConfig {
-  const clean = sanitizeIncomingConfig(config);
-  return {
-    schemaVersion: 1,
-    preset: clean.preset,
-    widgets: clean.widgets,
-    layouts: {
-      lg: (clean.layouts.lg || []).map((item) => clampItem(item, 12)),
-    },
-  };
+  return sanitizeIncomingConfig(config);
 }
 
-export function addWidgetToConfig(
-  config: DashboardLayoutConfig,
-  widgetId: WidgetId
-): DashboardLayoutConfig {
+export function addWidgetToConfig(config: DashboardLayoutConfig, widgetId: WidgetId): DashboardLayoutConfig {
   if (config.widgets.includes(widgetId)) return config;
-  const lg = (config.layouts.lg || []).map((item) => ({ ...item }));
-  const nextSlot = findFirstOpenSlot(lg, widgetId, 12);
-  return {
-    schemaVersion: 1,
-    preset: 'personalizado',
-    widgets: [...config.widgets, widgetId],
-    layouts: { lg: [...lg, nextSlot] },
-  };
+  return sanitizeIncomingConfig({ ...config, preset: 'personalizado', widgets: [...config.widgets, widgetId] });
 }
 
-export function removeWidgetFromConfig(
-  config: DashboardLayoutConfig,
-  widgetId: WidgetId
-): DashboardLayoutConfig {
-  return {
-    schemaVersion: 1,
-    preset: 'personalizado',
-    widgets: config.widgets.filter((id) => id !== widgetId),
-    layouts: {
-      lg: (config.layouts.lg || []).filter((item) => item.i !== widgetId).map((i) => ({ ...i })),
-    },
-  };
+export function removeWidgetFromConfig(config: DashboardLayoutConfig, widgetId: WidgetId): DashboardLayoutConfig {
+  return sanitizeIncomingConfig({ ...config, preset: 'personalizado', widgets: config.widgets.filter(id => id !== widgetId) });
 }
 
 export function moveWidgetByStep(
   config: DashboardLayoutConfig,
   widgetId: WidgetId,
-  direction: 'up' | 'down' | 'left' | 'right'
+  direction: 'up' | 'down' | 'left' | 'right',
+  bp: BreakpointKey = 'lg'
 ): DashboardLayoutConfig {
-  const lg = (config.layouts.lg || []).map((item) => ({ ...item }));
-  const target = lg.find((item) => item.i === widgetId);
+  const cols = BREAKPOINT_COLS[bp];
+  const items = deriveResponsiveLayouts(config)[bp].map((item) => ({ ...item }));
+  const target = items.find((item) => item.i === widgetId);
   if (!target) return config;
 
   if (direction === 'left' || direction === 'right') {
     const delta = direction === 'left' ? -1 : 1;
-    target.x = Math.max(0, Math.min(12 - target.w, target.x + delta));
+    target.x = Math.max(0, Math.min(cols - target.w, target.x + delta));
   } else {
-    const ordered = sortLayoutVisualOrder(lg);
+    const ordered = sortLayoutVisualOrder(items);
     const idx = ordered.findIndex((item) => item.i === widgetId);
     const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
     if (swapIdx >= 0 && swapIdx < ordered.length) {
       const other = ordered[swapIdx];
       const tempX = target.x;
       const tempY = target.y;
-      target.x = Math.max(0, Math.min(12 - target.w, other.x));
+      target.x = Math.max(0, Math.min(cols - target.w, other.x));
       target.y = other.y;
-      other.x = Math.max(0, Math.min(12 - other.w, tempX));
+      other.x = Math.max(0, Math.min(cols - other.w, tempX));
       other.y = tempY;
     } else if (direction === 'up' && target.y > 0) {
       target.y = Math.max(0, target.y - 1);
@@ -260,7 +242,7 @@ export function moveWidgetByStep(
     schemaVersion: 1,
     preset: 'personalizado',
     widgets: [...config.widgets],
-    layouts: { lg: lg.map((item) => clampItem(item, 12)) },
+    layouts: { ...config.layouts, [bp]: compactItems([target, ...items.filter(item => item !== target)], cols) },
   };
 }
 
@@ -268,22 +250,24 @@ export function resizeWidgetByStep(
   config: DashboardLayoutConfig,
   widgetId: WidgetId,
   deltaW: number,
-  deltaH: number
+  deltaH: number,
+  bp: BreakpointKey = 'lg'
 ): DashboardLayoutConfig {
-  const lg = (config.layouts.lg || []).map((item) => ({ ...item }));
-  const target = lg.find((item) => item.i === widgetId);
+  const cols = BREAKPOINT_COLS[bp];
+  const items = deriveResponsiveLayouts(config)[bp].map((item) => ({ ...item }));
+  const target = items.find((item) => item.i === widgetId);
   if (!target) return config;
   const b = WIDGET_BOUNDS[widgetId];
-  target.w = Math.max(b.minW, Math.min(b.maxW, target.w + deltaW));
+  target.w = Math.max(Math.min(cols, b.minW), Math.min(cols, b.maxW, target.w + deltaW));
   target.h = Math.max(b.minH, Math.min(b.maxH, target.h + deltaH));
-  if (target.x + target.w > 12) {
-    target.x = Math.max(0, 12 - target.w);
+  if (target.x + target.w > cols) {
+    target.x = Math.max(0, cols - target.w);
   }
   return {
     schemaVersion: 1,
     preset: 'personalizado',
     widgets: [...config.widgets],
-    layouts: { lg: lg.map((item) => clampItem(item, 12)) },
+    layouts: { ...config.layouts, [bp]: compactItems([target, ...items.filter(item => item !== target)], cols) },
   };
 }
 
@@ -292,26 +276,18 @@ export function reorderWidgetsMobile(
   widgetId: WidgetId,
   delta: -1 | 1
 ): DashboardLayoutConfig {
-  const ordered = sortLayoutVisualOrder(config.layouts.lg || []);
-  const idx = ordered.findIndex((item) => item.i === widgetId);
-  const nextIdx = idx + delta;
-  if (idx < 0 || nextIdx < 0 || nextIdx >= ordered.length) return config;
-  const swapped = [...ordered];
-  const [moved] = swapped.splice(idx, 1);
-  swapped.splice(nextIdx, 0, moved);
-  // Preserva larguras/alturas desktop enquanto reordena verticalmente de forma determinística.
-  let cursorY = 0;
-  const nextLg = swapped.map((item) => {
-    const placed: DashboardGridItem = { ...item, x: 0, y: cursorY };
-    cursorY += item.h;
-    return clampItem(placed, 12);
+  const ordered = sortLayoutVisualOrder(config.layouts.xs ?? config.layouts.lg ?? []);
+  const index = ordered.findIndex(item => item.i === widgetId);
+  const next = index + delta;
+  if (index < 0 || next < 0 || next >= ordered.length) return config;
+  ordered.splice(next, 0, ordered.splice(index, 1)[0]);
+  let y = 0;
+  const xs = ordered.map(item => {
+    const placed = { ...item, x: 0, y, w: BREAKPOINT_COLS.xs };
+    y += item.h;
+    return placed;
   });
-  return {
-    schemaVersion: 1,
-    preset: 'personalizado',
-    widgets: swapped.map((item) => item.i),
-    layouts: { lg: nextLg },
-  };
+  return { ...config, preset: 'personalizado', widgets: ordered.map(item => item.i), layouts: { ...config.layouts, xs } };
 }
 
 export function configsEqual(a: DashboardLayoutConfig, b: DashboardLayoutConfig): boolean {
@@ -322,15 +298,10 @@ export function configsEqual(a: DashboardLayoutConfig, b: DashboardLayoutConfig)
   for (let i = 0; i < na.widgets.length; i += 1) {
     if (na.widgets[i] !== nb.widgets[i]) return false;
   }
-  const la = sortLayoutVisualOrder(na.layouts.lg || []);
-  const lb = sortLayoutVisualOrder(nb.layouts.lg || []);
-  if (la.length !== lb.length) return false;
-  for (let i = 0; i < la.length; i += 1) {
-    const ia = la[i];
-    const ib = lb[i];
-    if (ia.i !== ib.i || ia.x !== ib.x || ia.y !== ib.y || ia.w !== ib.w || ia.h !== ib.h) {
-      return false;
-    }
-  }
-  return true;
+  return breakpoints.every(bp => {
+    const left = na.layouts[bp];
+    const right = nb.layouts[bp];
+    if (!left || !right) return left === right;
+    return JSON.stringify(sortLayoutVisualOrder(left)) === JSON.stringify(sortLayoutVisualOrder(right));
+  });
 }

@@ -25,7 +25,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="pt-BR">
+    <html lang="pt-BR" data-theme="light" suppressHydrationWarning>
+      <head>
+        <script>{'try { document.documentElement.dataset.theme = JSON.parse(localStorage.getItem(`ecofrota_v3_theme`)) === `dark` ? `dark` : `light`; } catch {}'}</script>
+      </head>
       <body>
         <AuthProvider>
           <FrotaWiseProvider>{children}</FrotaWiseProvider>

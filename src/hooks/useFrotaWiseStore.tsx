@@ -213,6 +213,7 @@ function useLocalState<T>(
   useEffect(() => {
     if (hydrated && !isLive) {
       try {
+        if (key === 'ecofrota_v3_theme') document.documentElement.dataset.theme = state === 'dark' ? 'dark' : 'light';
         localStorage.setItem(key, JSON.stringify(state));
       } catch {
         // ignore

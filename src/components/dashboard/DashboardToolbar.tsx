@@ -10,11 +10,11 @@ import {
   LayoutGrid,
   Plus,
   RefreshCw,
-  RotateCcw,
   Save,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { usePresence } from '@/components/ui/usePresence';
 import { Btn } from '@/components/ui';
 import { PRESET_LIST } from './presets';
 import { formatPeriodLabel } from './useDashboardData';
@@ -45,7 +45,6 @@ interface DashboardToolbarProps {
   onCancelEdit: () => void;
   onOpenCatalog: () => void;
   onApplyPreset: (preset: PresetKey) => void;
-  onRestoreDefault: () => void;
   onSave: () => Promise<boolean>;
   onResolveConflictReload: () => void;
   onResolveConflictReapply: () => Promise<boolean>;
@@ -71,41 +70,47 @@ export const DashboardToolbar: React.FC<DashboardToolbarProps> = ({
   onCancelEdit,
   onOpenCatalog,
   onApplyPreset,
-  onRestoreDefault,
   onSave,
   onResolveConflictReload,
   onResolveConflictReapply,
 }) => {
   const [presetsOpen, setPresetsOpen] = useState(false);
+  const [menuLeft, setMenuLeft] = useState(0);
+  const modelsPresent = usePresence(presetsOpen, 150);
   const presetWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!presetsOpen) return;
+    const place = () => {
+      const box = presetWrapRef.current?.getBoundingClientRect();
+      if (!box) return;
+      const width = Math.min(360, window.innerWidth - 32);
+      setMenuLeft(Math.max(16, Math.min(box.left, window.innerWidth - width - 16)) - box.left);
+    };
+    place();
+    window.addEventListener('resize', place);
     const onDown = (e: MouseEvent) => {
       if (presetWrapRef.current && !presetWrapRef.current.contains(e.target as Node)) {
         setPresetsOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPresetsOpen(false);
+      if (e.key === 'Escape') { setPresetsOpen(false); presetWrapRef.current?.querySelector('button')?.focus(); }
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
+      window.removeEventListener('resize', place);
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
   }, [presetsOpen]);
 
-  return (
-    <div className="space-y-3">
-      <div className="ef-dashboard-intro">
-        <div>
-          <span className="ef-overline">CENTRAL DE OPERAÇÃO</span>
-          <h2>O que precisa da sua atenção?</h2>
-          <p>Prioridades e resultados da frota, organizados do seu jeito.</p>
-        </div>
+  useEffect(() => { if (!isEditing || saving) setPresetsOpen(false); }, [isEditing, saving]);
 
+  return (
+    <>
+      <div className="ef-dashboard-intro">
         <div className="ef-dash-controls">
           <div className="ef-dash-filter-group">
             <label className="ef-dash-filter-pill" htmlFor="dashboard-periodo">
@@ -196,9 +201,9 @@ export const DashboardToolbar: React.FC<DashboardToolbarProps> = ({
           <div className="ef-dash-editbar-info">
             <span className="ef-dash-edit-dot" aria-hidden="true" />
             <div>
-              <b className="ef-t13_5">Modo de personalização ativo</b>
+              <b className="ef-t13_5">Personalização</b>
               <span className="ef-t12 block" style={{ color: 'var(--mute)' }}>
-                Arraste pela barra superior, redimensione pelos cantos ou use os controles de teclado.{' '}
+                
                 {activeWidgetCount} widget{activeWidgetCount === 1 ? '' : 's'} no rascunho
                 {isDirty ? ' · alterações não salvas' : ''}.
               </span>
@@ -212,30 +217,35 @@ export const DashboardToolbar: React.FC<DashboardToolbarProps> = ({
                 v="ghost"
                 icon={LayoutGrid}
                 aria-expanded={presetsOpen}
-                aria-haspopup="menu"
+                disabled={saving}
                 onClick={() => setPresetsOpen((v) => !v)}
               >
-                Modelos prontos
+                Modelos
               </Btn>
-              {presetsOpen && (
-                <div className="ef-preset-menu ef-pop" role="menu">
+              {modelsPresent && (
+                <div style={{ left: menuLeft, right: 'auto' }} data-closing={!presetsOpen || undefined} className="ef-preset-menu ef-pop" role="group" aria-label="Modelos">
                   <div className="ef-preset-menu-head">
-                    <b>Modelos prontos (presets)</b>
-                    <span>Aplica ao rascunho local até você clicar em Salvar layout.</span>
+                    <b>Modelos</b>
+                    <span>O modelo será aplicado ao salvar.</span>
                   </div>
                   {PRESET_LIST.map((preset) => {
                     const isActive = activePreset === preset.id;
                     return (
                       <button
+                        disabled={!presetsOpen || saving}
                         key={preset.id}
                         type="button"
-                        role="menuitem"
                         className={`ef-preset-option ${isActive ? 'is-active' : ''}`}
                         onClick={() => {
+                          presetWrapRef.current?.querySelector('button')?.focus();
                           onApplyPreset(preset.id);
                           setPresetsOpen(false);
                         }}
                       >
+                        <svg className="ef-preset-thumb" aria-hidden="true" viewBox={`0 0 60 ${Math.max(...preset.config.layouts.lg!.map(item => item.y + item.h)) * 3}`}>
+                          {preset.config.layouts.lg!.map(item => <rect key={item.i} x={item.x * 5} y={item.y * 3}
+                            width={item.w * 5 - 1} height={item.h * 3 - 1} rx="1" fill="currentColor" />)}
+                        </svg>
                         <div className="flex items-center justify-between gap-2">
                           <b>{preset.name}</b>
                           <span className="ef-preset-count">
@@ -251,12 +261,8 @@ export const DashboardToolbar: React.FC<DashboardToolbarProps> = ({
               )}
             </div>
 
-            <Btn sm v="soft" icon={Plus} onClick={onOpenCatalog}>
+            <Btn sm v="soft" icon={Plus} onClick={onOpenCatalog} disabled={saving} data-testid="btn-adicionar-widgets">
               Adicionar widgets
-            </Btn>
-
-            <Btn sm v="ghost" icon={RotateCcw} onClick={onRestoreDefault} disabled={saving}>
-              Restaurar padrão
             </Btn>
 
             <Btn sm v="ghost" icon={X} onClick={onCancelEdit} disabled={saving}>
@@ -317,6 +323,6 @@ export const DashboardToolbar: React.FC<DashboardToolbarProps> = ({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 };

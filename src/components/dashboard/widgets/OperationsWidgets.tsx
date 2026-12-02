@@ -73,7 +73,6 @@ export const OperationalPrioritiesWidget = React.memo<DashboardWidgetProps>(
       <div className="ef-widget-flex ef-priority-card-inner">
         <div className="ef-priority-head">
           <div>
-            <span className="ef-overline">PARA AGIR AGORA</span>
             <h3>Prioridades da operação</h3>
             <p>Alertas operacionais e pagamentos vencidos.</p>
           </div>
@@ -84,7 +83,7 @@ export const OperationalPrioritiesWidget = React.memo<DashboardWidgetProps>(
         <div className="ef-widget-scroll">
           {!data.priorities.length ? (
             <div className="ef-priority-clear">
-              <CheckCircle2 size={19} /> Nenhuma pendência encontrada nos registros atuais.
+              <CheckCircle2 size={19} /> Nenhuma pendência no filtro atual.
             </div>
           ) : (
             <div className="ef-priority-list">
@@ -130,10 +129,8 @@ export const RunningTripsWidget = React.memo<DashboardWidgetProps>(
       <div className="ef-widget-flex ef-running-trips-inner">
         <div className="ef-running-head">
           <div className="min-w-0">
-            <span className="ef-overline">ACOMPANHAMENTO DE VIAGENS</span>
             <h3>
-              <Route size={18} /> {data.runningTrips.length} viagem
-              {data.runningTrips.length !== 1 ? 'ns' : ''} em andamento
+              <Route size={18} /> Viagens em andamento
             </h3>
             <p>
               {capabilities.canManageTrips

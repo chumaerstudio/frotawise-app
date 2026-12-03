@@ -17,7 +17,6 @@ type User = {
   role: 'ADMIN' | 'OPERADOR' | 'DIRETOR';
   ativo: boolean;
   permitirIpExterno: boolean;
-  limiteVeiculos?: number | null;
   dashboardAccess?: boolean;
   canAccessDashboard?: boolean;
 };
@@ -94,12 +93,10 @@ export default function UsuariosPage() {
     email: '',
     password: '',
     role: 'OPERADOR' as User['role'],
-    limiteVeiculos: '',
     dashboardAccess: false,
   });
   const [editing, setEditing] = useState<User | null>(null);
   const [roleDraft, setRoleDraft] = useState<User['role']>('OPERADOR');
-  const [limitDraft, setLimitDraft] = useState('');
   const [dashboardDraft, setDashboardDraft] = useState(false);
   const [resetUser, setResetUser] = useState<User | null>(null);
   const [resetPassword, setResetPassword] = useState('');
@@ -156,25 +153,9 @@ export default function UsuariosPage() {
     }
   };
 
-  const parseVehicleLimit = (raw: string): number | null | 'invalid' => {
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    const parsed = Number(trimmed);
-    if (!Number.isInteger(parsed) || parsed < 0) return 'invalid';
-    return parsed;
-  };
-
   const create = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    const limiteVeiculos = parseVehicleLimit(form.limiteVeiculos);
-    if (limiteVeiculos === 'invalid') {
-      showToast(
-        'Informe um limite de veículos inteiro maior ou igual a zero, ou deixe em branco para ilimitado.',
-        'error'
-      );
-      return;
-    }
     setBusy(true);
     try {
       await httpClient.post('/usuarios', {
@@ -183,7 +164,6 @@ export default function UsuariosPage() {
         password: form.password,
         role: form.role,
         permitirIpExterno: false,
-        limiteVeiculos,
         dashboardAccess: form.role === 'OPERADOR' ? form.dashboardAccess : false,
       });
       setForm({
@@ -191,7 +171,6 @@ export default function UsuariosPage() {
         email: '',
         password: '',
         role: 'OPERADOR',
-        limiteVeiculos: '',
         dashboardAccess: false,
       });
       setCreateOpen(false);
@@ -246,14 +225,12 @@ export default function UsuariosPage() {
     );
   }
 
-  const editingIsSelf = Boolean(editing && usuario && editing.id === usuario.id);
-
   return (
     <div className="space-y-5 ef-users-page">
       <div className="card overflow-hidden">
         <SectionHead
           title="Equipe e permissões"
-          sub="Gerencie perfis de acesso, autorização individual de Dashboard e limites de cadastro."
+          sub="Gerencie perfis de acesso e autorização individual de Dashboard."
         >
           <Btn v="primary" icon={Plus} onClick={() => setCreateOpen(true)}>
             Cadastrar usuário
@@ -295,7 +272,6 @@ export default function UsuariosPage() {
                     <th>Usuário</th>
                     <th>Perfil</th>
                     <th>Dashboard</th>
-                    <th>Limite de veículos</th>
                     <th>Situação</th>
                     <th className="ef-tr">Ações</th>
                   </tr>
@@ -351,13 +327,6 @@ export default function UsuariosPage() {
                           )}
                         </td>
                         <td>
-                          <Chip tone={u.limiteVeiculos == null ? 'gray' : 'amber'}>
-                            {u.limiteVeiculos == null
-                              ? 'Ilimitado'
-                              : `${u.limiteVeiculos} veículo(s)`}
-                          </Chip>
-                        </td>
-                        <td>
                           <Chip tone={u.ativo ? 'teal' : 'gray'}>
                             {u.ativo ? 'Ativo' : 'Inativo'}
                           </Chip>
@@ -366,20 +335,15 @@ export default function UsuariosPage() {
                           <RowActionsMenu
                             label={`Ações de ${u.nome}`}
                             actions={[
-                              {
-                                label: isSelf ? 'Editar limite de veículos' : 'Editar permissão e limite',
+                              ...(!isSelf ? [{
+                                label: 'Editar permissões',
                                 icon: UserCog,
                                 onClick: () => {
                                   setEditing(u);
                                   setRoleDraft(u.role);
-                                  setLimitDraft(
-                                    u.limiteVeiculos == null ? '' : String(u.limiteVeiculos)
-                                  );
-                                  setDashboardDraft(
-                                    u.role === 'OPERADOR' ? Boolean(u.dashboardAccess) : false
-                                  );
+                                  setDashboardDraft(u.role === 'OPERADOR' ? Boolean(u.dashboardAccess) : false);
                                 },
-                              },
+                              }] : []),
                               {
                                 label: 'Redefinir senha',
                                 icon: KeyRound,
@@ -472,7 +436,7 @@ export default function UsuariosPage() {
               />
               <span className="ef-field-help">Pelo menos 12 caracteres.</span>
             </Field>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
               <Field label="Perfil de acesso">
                 <select
                   className="inp"
@@ -491,20 +455,6 @@ export default function UsuariosPage() {
                   <option value="ADMIN">Administrador</option>
                 </select>
                 <span className="ef-field-help">{ROLE_DESCRIPTIONS[form.role]}</span>
-              </Field>
-              <Field label="Limite de veículos (opcional)">
-                <input
-                  className="inp mono"
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="Ilimitado"
-                  value={form.limiteVeiculos}
-                  onChange={(e) => setForm((p) => ({ ...p, limiteVeiculos: e.target.value }))}
-                />
-                <span className="ef-field-help">
-                  Quantidade máxima de veículos que este login pode cadastrar. Deixe em branco para ilimitado.
-                </span>
               </Field>
             </div>
             {form.role === 'OPERADOR' && (
@@ -525,23 +475,21 @@ export default function UsuariosPage() {
         </Modal>
       )}
 
-      {editing && (
+      {editing && editing.id !== usuario?.id && (
         <Modal
-          title={`Permissão e limite · ${editing.nome}`}
+          title={`Permissões · ${editing.nome}`}
           onClose={() => {
             if (!busy) setEditing(null);
           }}
         >
           <div className="space-y-4">
             <p className="ef-t13" style={{ color: 'var(--ink2)' }}>
-              {editingIsSelf
-                ? 'Por segurança, você não pode alterar o próprio perfil ou permissões. É possível ajustar apenas o limite de veículos.'
-                : 'Defina o perfil de acesso, a autorização de Dashboard e o limite de veículos. As regras são aplicadas imediatamente pelo servidor.'}
+              Defina o perfil de acesso e a autorização de Dashboard. As regras são aplicadas imediatamente pelo servidor.
             </p>
             <Field label="Perfil">
               <select
                 className="inp"
-                disabled={editingIsSelf || busy}
+                disabled={busy}
                 value={roleDraft}
                 onChange={(e) => {
                   const nextRole = e.target.value as User['role'];
@@ -560,7 +508,7 @@ export default function UsuariosPage() {
               </select>
               <span className="ef-field-help">{ROLE_DESCRIPTIONS[roleDraft]}</span>
             </Field>
-            {roleDraft === 'OPERADOR' && !editingIsSelf && (
+            {roleDraft === 'OPERADOR' && (
               <DashboardAccessSwitch
                 id="edit-user-dashboard-access"
                 checked={dashboardDraft}
@@ -568,20 +516,6 @@ export default function UsuariosPage() {
                 onChange={setDashboardDraft}
               />
             )}
-            <Field label="Limite de veículos (opcional)">
-              <input
-                className="inp mono"
-                type="number"
-                min="0"
-                step="1"
-                placeholder="Ilimitado"
-                value={limitDraft}
-                onChange={(e) => setLimitDraft(e.target.value)}
-              />
-              <span className="ef-field-help">
-                Deixe em branco para não limitar o cadastro de veículos deste login.
-              </span>
-            </Field>
             <div className="flex justify-end gap-2">
               <Btn onClick={() => setEditing(null)} disabled={busy}>
                 Cancelar
@@ -590,19 +524,12 @@ export default function UsuariosPage() {
                 v="primary"
                 loading={busy}
                 onClick={async () => {
-                  const limiteVeiculos = parseVehicleLimit(limitDraft);
-                  if (limiteVeiculos === 'invalid') {
-                    showToast('Informe um limite de veículos válido ou deixe em branco.', 'error');
-                    return;
-                  }
-                  const patch: Partial<User> = editingIsSelf
-                    ? { limiteVeiculos }
-                    : {
-                        ...(roleDraft !== editing.role ? { role: roleDraft } : {}),
-                        limiteVeiculos,
-                        ...(roleDraft === 'OPERADOR' ? { dashboardAccess: dashboardDraft } : {}),
-                      };
-                  if (await update(editing, patch)) setEditing(null);
+                  if (busy || editing.id === usuario?.id) return;
+                  const patch: Partial<User> = {
+                    ...(roleDraft !== editing.role ? { role: roleDraft } : {}),
+                    ...(roleDraft === 'OPERADOR' ? { dashboardAccess: dashboardDraft } : {}),
+                  };
+                  if (Object.keys(patch).length === 0 || await update(editing, patch)) setEditing(null);
                 }}
               >
                 Salvar alterações

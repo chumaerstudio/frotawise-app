@@ -41,9 +41,8 @@ export interface AuthenticatedUserDTO {
   nomeEmpresa: string;
   dashboardAccess?: boolean;
   canAccessDashboard?: boolean;
-  limiteVeiculos?: number | null;
   limiteVeiculosEmpresa?: number | null;
-  veiculosCadastrados?: number;
+
   veiculosEmpresa?: number;
   capabilities: UserCapabilities;
 }

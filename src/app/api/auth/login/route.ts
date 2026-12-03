@@ -100,8 +100,8 @@ export async function POST(request: Request) {
           dashboardAccess?: boolean;
           canAccessDashboard?: boolean;
           capabilities?: Record<string, boolean>;
-          limiteVeiculos?: number | null;
-          veiculosCadastrados?: number;
+
+
         };
         empresa: {
           id: string;

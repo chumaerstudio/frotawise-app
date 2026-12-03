@@ -125,11 +125,9 @@ export const GlobalModals: React.FC = () => {
 
 
   // Helper único; dados só são atualizados após confirmação do FastAPI.
-  const userVehicleCount = usuario ? Math.max(usuario.veiculosCadastrados ?? 0, vehicles.filter(v => v.criadoPorId === usuario.id).length) : 0;
   const companyVehicleCount = liveMode && usuario?.veiculosEmpresa != null ? Math.max(usuario.veiculosEmpresa, vehicles.length) : vehicles.length;
   const companyVehicleLimit = liveMode ? (usuario?.limiteVeiculosEmpresa ?? null) : null;
   const companyLimitReached = companyVehicleLimit !== null && companyVehicleCount >= companyVehicleLimit;
-  const userLimitReached = liveMode && usuario?.limiteVeiculos != null && userVehicleCount >= usuario.limiteVeiculos;
   const awaitLive = runLiveMutation;
   const [actionKmInput, setActionKmInput] = useState('');
   const [actionObsInput, setActionObsInput] = useState('');
@@ -1830,19 +1828,6 @@ export const GlobalModals: React.FC = () => {
                   : `Capacidade da empresa: ${companyVehicleCount} de ${companyVehicleLimit} veículos cadastrados.`}
               </div>
             )}
-            {liveMode && usuario?.limiteVeiculos != null && (
-              <div
-                className="ef-t12_5 px-3 py-2 rounded-lg"
-                style={{
-                  background: userLimitReached ? 'var(--red-soft)' : 'var(--blue-soft)',
-                  color: userLimitReached ? 'var(--red-ink)' : 'var(--blue-ink)',
-                }}
-              >
-                {userLimitReached
-                  ? `Cota deste acesso atingida (${userVehicleCount}/${usuario.limiteVeiculos} veículos).`
-                  : `Cota deste acesso: ${userVehicleCount} de ${usuario.limiteVeiculos} veículos cadastrados.`}
-              </div>
-            )}
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2">
                 <Field label="Placa">
@@ -1928,7 +1913,7 @@ export const GlobalModals: React.FC = () => {
             <FormActions
               onCancel={() => setShowVehicleModal(false)}
               label="Salvar veículo"
-              disabled={companyLimitReached || userLimitReached}
+              disabled={companyLimitReached}
             />
           </form>
         </Modal>

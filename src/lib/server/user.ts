@@ -53,9 +53,8 @@ export function mapUserFromBackend(data: {
   dashboardAccess?: boolean;
   canAccessDashboard?: boolean;
   capabilities?: Partial<Record<keyof UserCapabilities, unknown>> | null;
-  limiteVeiculos?: number | null;
   limiteVeiculosEmpresa?: number | null;
-  veiculosCadastrados?: number;
+
   veiculosEmpresa?: number;
 }): AuthenticatedUserDTO {
   const role: PapelUsuario =
@@ -75,9 +74,8 @@ export function mapUserFromBackend(data: {
     nomeEmpresa: data.nomeEmpresa,
     dashboardAccess: data.dashboardAccess === true,
     canAccessDashboard: effectiveDashboard,
-    limiteVeiculos: data.limiteVeiculos ?? null,
     limiteVeiculosEmpresa: data.limiteVeiculosEmpresa ?? null,
-    veiculosCadastrados: data.veiculosCadastrados ?? 0,
+
     veiculosEmpresa: data.veiculosEmpresa ?? 0,
     capabilities: {
       ...capabilities,

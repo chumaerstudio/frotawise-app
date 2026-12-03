@@ -7627,6 +7627,8 @@
             "default": false
           },
           "limiteVeiculos": {
+            "deprecated": true,
+            "description": "Campo legado ignorado; a capacidade é definida somente por empresa.",
             "anyOf": [
               {
                 "type": "integer",
@@ -7708,6 +7710,8 @@
             "title": "Permitiripexterno"
           },
           "limiteVeiculos": {
+            "deprecated": true,
+            "description": "Campo legado ignorado; a capacidade é definida somente por empresa.",
             "anyOf": [
               {
                 "type": "integer",

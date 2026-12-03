@@ -23,7 +23,6 @@ export default function VeiculosPage() {
     liveMode, runLiveMutation, pendingMutationCount,
   } = useEstoquePneus();
 
-  const userVehicleCount = usuario ? Math.max(usuario.veiculosCadastrados ?? 0, vehicles.filter(v => v.criadoPorId === usuario.id).length) : 0;
   const companyVehicleCount = liveMode && usuario?.veiculosEmpresa != null ? Math.max(usuario.veiculosEmpresa, vehicles.length) : vehicles.length;
   const companyVehicleLimit = liveMode ? (usuario?.limiteVeiculosEmpresa ?? null) : null;
   const companyLimitReached = companyVehicleLimit !== null && companyVehicleCount >= companyVehicleLimit;
@@ -79,11 +78,6 @@ export default function VeiculosPage() {
           {companyVehicleLimit !== null && (
             <Chip tone={companyLimitReached ? 'red' : 'teal'}>
               Capacidade da empresa: {companyVehicleCount}/{companyVehicleLimit}
-            </Chip>
-          )}
-          {usuario?.limiteVeiculos != null && (
-            <Chip tone={userVehicleCount >= usuario.limiteVeiculos ? 'red' : 'blue'}>
-              Cota do acesso: {userVehicleCount}/{usuario.limiteVeiculos}
             </Chip>
           )}
           <Chip tone="gray">{vehicles.length} equipamentos</Chip>

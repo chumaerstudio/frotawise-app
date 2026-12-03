@@ -2,12 +2,13 @@
 
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Truck, Disc, ChevronRight, Search, MoreHorizontal } from 'lucide-react';
+import { Truck, Disc, ChevronRight, Search } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { useAuth } from '@/hooks/useAuth';
 import { formatCurrency, formatNumber } from '@/services/api';
 import { Btn, Chip, Empty, Field, Modal, Plate, SectionHead } from '@/components/ui';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 
 export default function VeiculosPage() {
   const router = useRouter();
@@ -158,7 +159,14 @@ export default function VeiculosPage() {
                       >
                         Ver no chassi <ChevronRight size={14} />
                       </Btn>
-                      <details className="ef-row-menu"><summary aria-label={`Mais ações do veículo ${v.placa}`}><MoreHorizontal size={19}/></summary><div className="ef-row-menu-pop"><button type="button" onClick={() => setDetailVehicleId(v.id)}>Abrir detalhes</button>{canEdit && <button type="button" onClick={() => setEditing({...v})}>Editar veículo</button>}{canDelete && <button type="button" className="ef-danger-text" onClick={() => setDeleting(v)}>Excluir veículo</button>}</div></details>
+                      <RowActionsMenu
+                        label={`Mais ações do veículo ${v.placa}`}
+                        actions={[
+                          { label: 'Abrir detalhes', onClick: () => setDetailVehicleId(v.id) },
+                          ...(canEdit ? [{ label: 'Editar veículo', onClick: () => setEditing({ ...v }) }] : []),
+                          ...(canDelete ? [{ label: 'Excluir veículo', onClick: () => setDeleting(v), danger: true }] : []),
+                        ] satisfies RowAction[]}
+                      />
                       </div>
                     </td>
                   </tr>

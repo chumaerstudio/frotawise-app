@@ -12,7 +12,9 @@ import {
   TIPOS_COMBUSTIVEL,
   formatCurrency,
   formatDec,
+  formatMaintenanceCategory,
   formatNumber,
+  sameMaintenanceCategory,
   today,
 } from '@/services/api';
 import { getTireLimits, getTireRecapStyle } from '@/services/pneusService';
@@ -48,10 +50,26 @@ import {
   Empty,
   Field,
   FormActions,
+  FormErrorBanner,
   Modal,
   Plate,
   SectionHead,
 } from '@/components/ui';
+import { useFormValidation } from '@/hooks/useFormValidation';
+import {
+  normalizeMaintenanceCategory,
+  validateChassi,
+  validateDecimal,
+  validateEixos,
+  validateInteger,
+  validateIsoDate,
+  validateMaintenanceCategory,
+  validatePaymentPlanFields,
+  validatePlaca,
+  validateRenavam,
+  validateRequiredText,
+  validateUf,
+} from '@/lib/validation';
 import { useRouter } from 'next/navigation';
 import type {
   Multa,
@@ -144,7 +162,94 @@ export const GlobalModals: React.FC = () => {
   const [vehicleDetailFilter, setVehicleDetailFilter] = useState<'all' | 'm' | 'f' | 'a' | 'v'>('all');
   useEffect(() => { setVehicleDetailFilter('all'); }, [detailVehicleId]);
 
+  type TireActionDraft = {
+    actionKmInput: string;
+    actionKmVeiculoInput: string;
+    actionBandaInput: string;
+    actionFornecedorInput: string;
+    actionValorInput: string;
+    actionStockLocInput: string;
+    actionObsInput: string;
+  };
+
+  const tireActionValidation = useFormValidation<TireActionDraft>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      if (!tireActionModal) return errs;
+      const { tire, targetAction, targetVehicleId } = tireActionModal;
+      const tireNow = tires.find((t) => t.id === tire.id) ?? tire;
+      const kmInicial = kmInicialDaProximaMovimentacao(tireNow);
+      if (draft.actionKmInput !== '') {
+        const kmFinal = Number(draft.actionKmInput);
+        const calc = calcularKmMovimentacao(kmInicial, kmFinal);
+        if (!calc.ok) errs.actionKmInput = calc.erro;
+      }
+      const veiculoId =
+        targetAction === 'Mount' ? targetVehicleId || tireNow.veiculoAtualId : tireNow.veiculoAtualId;
+      const veiculo = vehicles.find((v) => v.id === veiculoId);
+      if (draft.actionKmVeiculoInput !== '') {
+        const kmVeicErr = validateInteger(draft.actionKmVeiculoInput, {
+          min: 0,
+          label: 'KM do veículo',
+        });
+        if (kmVeicErr) {
+          errs.actionKmVeiculoInput = kmVeicErr;
+        } else if (veiculo && Number(draft.actionKmVeiculoInput) < (Number(veiculo.kmAtual) || 0)) {
+          errs.actionKmVeiculoInput = `O hodômetro não pode ser inferior ao último valor registrado (${formatNumber(veiculo.kmAtual)} km).`;
+        }
+      }
+      if (targetAction === 'Recapar') {
+        const bandaErr = validateRequiredText(draft.actionBandaInput, 'Selecione o tipo de banda.');
+        if (bandaErr) errs.actionBandaInput = bandaErr;
+        const fornErr = validateRequiredText(
+          draft.actionFornecedorInput,
+          'Informe o fornecedor da reforma.'
+        );
+        if (fornErr) errs.actionFornecedorInput = fornErr;
+        const valErr = validateDecimal(draft.actionValorInput, {
+          min: 0,
+          label: 'Valor da reforma',
+        });
+        if (valErr) errs.actionValorInput = valErr;
+      }
+      return errs;
+    },
+    {
+      fieldOrder: [
+        'actionKmInput',
+        'actionKmVeiculoInput',
+        'actionStockLocInput',
+        'actionBandaInput',
+        'actionFornecedorInput',
+        'actionValorInput',
+        'actionObsInput',
+      ],
+      fieldAliases: {
+        kmRodados: 'actionKmInput',
+        kmFinal: 'actionKmInput',
+        kmVeiculo: 'actionKmVeiculoInput',
+        localEstoque: 'actionStockLocInput',
+        tipoBanda: 'actionBandaInput',
+        fornecedor: 'actionFornecedorInput',
+        valor: 'actionValorInput',
+        obs: 'actionObsInput',
+      },
+    }
+  );
+
+  const currentTireActionDraft = (overrides?: Partial<TireActionDraft>): TireActionDraft => ({
+    actionKmInput,
+    actionKmVeiculoInput,
+    actionBandaInput,
+    actionFornecedorInput,
+    actionValorInput,
+    actionStockLocInput,
+    actionObsInput,
+    ...overrides,
+  });
+
   useEffect(() => {
+    tireActionValidation.resetValidation();
     if (tireActionModal) {
       setActionMovId(`mov-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       const currentVehicleId = tireActionModal.targetAction === 'Mount' ? tireActionModal.targetVehicleId : tireActionModal.tire.veiculoAtualId;
@@ -158,10 +263,51 @@ export const GlobalModals: React.FC = () => {
       setActionFornecedorInput('');
       setActionValorInput('');
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tireActionModal, vehicles]);
 
-  const emptyVehicle = { placa: '', uf: 'SP', modelo: '', categoria: '', eixos: 3, kmAtual: '', renavam: '', chassi: '', centroCustoId: '' };
+  const emptyVehicle = { placa: '', uf: 'SP', modelo: '', categoria: '', eixos: '3', kmAtual: '', renavam: '', chassi: '', centroCustoId: '' };
   const [vehicleForm, setVehicleForm] = useState(emptyVehicle);
+
+  const vehicleValidation = useFormValidation<typeof emptyVehicle>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const placaErr = validatePlaca(draft.placa);
+      if (placaErr) errs.placa = placaErr;
+      const ufErr = validateUf(draft.uf, false);
+      if (ufErr) errs.uf = ufErr;
+      const catErr = validateRequiredText(draft.categoria, 'Informe a categoria do veículo.');
+      if (catErr) errs.categoria = catErr;
+      const renavamErr = validateRenavam(draft.renavam);
+      if (renavamErr) errs.renavam = renavamErr;
+      const chassiErr = validateChassi(draft.chassi);
+      if (chassiErr) errs.chassi = chassiErr;
+      const eixosErr = validateEixos(draft.eixos);
+      if (eixosErr) errs.eixos = eixosErr;
+      const kmErr = validateInteger(draft.kmAtual, { min: 0, label: 'Hodômetro atual' });
+      if (kmErr) errs.kmAtual = kmErr;
+      if (draft.centroCustoId) {
+        const cc = (company.centrosCusto || []).find((c) => c.id === draft.centroCustoId && c.ativo);
+        if (!cc) errs.centroCustoId = 'Selecione um Centro de Custo válido.';
+      }
+      return errs;
+    },
+    {
+      fieldOrder: ['placa', 'uf', 'categoria', 'modelo', 'renavam', 'chassi', 'centroCustoId', 'eixos', 'kmAtual'],
+    }
+  );
+
+  const closeVehicleModal = () => {
+    setShowVehicleModal(false);
+    setVehicleForm(emptyVehicle);
+    vehicleValidation.resetValidation();
+  };
+
+  const updateVehicleField = <K extends keyof typeof emptyVehicle>(field: K, value: (typeof emptyVehicle)[K]) => {
+    const next = { ...vehicleForm, [field]: value };
+    setVehicleForm(next);
+    vehicleValidation.handleFieldChange(String(field), next);
+  };
 
   const emptyTire = {
     fogo: '',
@@ -174,10 +320,49 @@ export const GlobalModals: React.FC = () => {
   };
   const [tireForm, setTireForm] = useState(emptyTire);
 
+  const tireValidation = useFormValidation<typeof emptyTire>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const fogoErr = validateRequiredText(draft.fogo, 'Informe o número de fogo do pneu.');
+      if (fogoErr) errs.fogo = fogoErr;
+      const marcaErr = validateRequiredText(draft.marca, 'Informe a marca/modelo do pneu.');
+      if (marcaErr) errs.marca = marcaErr;
+      const sulcoErr = validateDecimal(draft.sulcoMm, {
+        required: true,
+        min: 0,
+        max: 999,
+        label: 'Sulco (mm)',
+        requiredMessage: 'Informe o sulco (mm) do pneu.',
+      });
+      if (sulcoErr) errs.sulcoMm = sulcoErr;
+      const recapErr = validateInteger(draft.recapagens, {
+        required: true,
+        min: 0,
+        label: 'Recapagens',
+        requiredMessage: 'Informe a quantidade de recapagens.',
+      });
+      if (recapErr) errs.recapagens = recapErr;
+      const kmErr = validateInteger(draft.kmInicial, {
+        min: 0,
+        label: editingTireId ? 'KM acumulado' : 'KM inicial',
+      });
+      if (kmErr) errs.kmInicial = kmErr;
+      return errs;
+    },
+    { fieldOrder: ['fogo', 'medida', 'marca', 'sulcoMm', 'recapagens', 'kmInicial', 'localEstoque'] }
+  );
+
+  const updateTireField = <K extends keyof typeof emptyTire>(field: K, value: (typeof emptyTire)[K]) => {
+    const next = { ...tireForm, [field]: value };
+    setTireForm(next);
+    tireValidation.handleFieldChange(String(field), next);
+  };
+
   useEffect(() => {
     if (showTireModal && editingTireId) {
       const t = tires.find((x) => x.id === editingTireId);
       if (t) {
+        tireValidation.resetValidation();
         setTireForm({
           fogo: t.fogo,
           marca: t.marca,
@@ -190,7 +375,9 @@ export const GlobalModals: React.FC = () => {
       }
     } else if (!showTireModal) {
       setTireForm(emptyTire);
+      tireValidation.resetValidation();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTireModal, editingTireId, tires]);
 
   const emptyMaint = () => ({
@@ -212,15 +399,103 @@ export const GlobalModals: React.FC = () => {
   });
   const [maintenanceForm, setMaintenanceForm] = useState(emptyMaint());
 
+  const maintValidation = useFormValidation<ReturnType<typeof emptyMaint>>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      if (!draft.veiculoId) errs.veiculoId = 'Selecione um veículo.';
+      if (draft.tipo === 'Pneus / Recapagem' && !editingMaintId) {
+        errs.tipo = 'Pneus e recapagens são lançados em Pneus e estoque, pelas movimentações do pneu.';
+      }
+      const catErr = validateMaintenanceCategory(draft.categoria);
+      if (catErr) errs.categoria = catErr;
+      const kmErr = validateInteger(draft.km, {
+        required: true,
+        min: 0,
+        label: 'KM do veículo',
+        requiredMessage: 'Informe a quilometragem do veículo nesta manutenção.',
+      });
+      if (kmErr) {
+        errs.km = kmErr;
+      } else if (draft.veiculoId && !(liveMode && editingMaintId)) {
+        const veh = vehicles.find((v) => v.id === draft.veiculoId);
+        if (liveMode) {
+          if (veh && Number(draft.km) < (Number(veh.kmAtual) || 0)) {
+            errs.km = `O hodômetro não pode ser inferior ao último valor registrado (${formatNumber(veh.kmAtual)} km).`;
+          }
+        } else {
+          const chk = checkMaintenanceKm(draft, editingMaintId);
+          if (chk.erro) errs.km = chk.erro;
+        }
+      }
+      const descErr = validateRequiredText(draft.descricao, 'Informe a descrição do serviço.');
+      if (descErr) errs.descricao = descErr;
+      const dataErr = validateIsoDate(draft.data, { required: true });
+      if (dataErr) errs.data = dataErr;
+      const valorErr = validateDecimal(draft.valor, {
+        required: true,
+        min: 0,
+        label: 'Valor',
+        requiredMessage: 'Informe o valor da manutenção.',
+      });
+      if (valorErr) errs.valor = valorErr;
+      if (draft.integrarFinanceiro) {
+        const pgErrs = validatePaymentPlanFields({
+          integrarFinanceiro: true,
+          pgForma: draft.pgForma,
+          pgParcelas: draft.pgParcelas,
+          pgVenc: draft.pgVenc,
+          data: draft.data,
+        });
+        if (pgErrs.pgParcelas) errs.pgParcelas = pgErrs.pgParcelas;
+        if (pgErrs.pgVenc) errs.pgVenc = pgErrs.pgVenc;
+      }
+      return errs;
+    },
+    {
+      fieldOrder: [
+        'veiculoId',
+        'osNumero',
+        'tipo',
+        'categoria',
+        'km',
+        'peca',
+        'descricao',
+        'fornecedor',
+        'data',
+        'valor',
+        'pgParcelas',
+        'pgVenc',
+      ],
+      fieldAliases: {
+        'planoPagamento.parcelas': 'pgParcelas',
+        'planoPagamento.vencimento': 'pgVenc',
+        'planoPagamento.forma': 'pgForma',
+        parcelas: 'pgParcelas',
+        vencimento: 'pgVenc',
+      },
+    }
+  );
+
+  const updateMaintField = <K extends keyof ReturnType<typeof emptyMaint>>(
+    field: K,
+    value: ReturnType<typeof emptyMaint>[K],
+    related?: string[]
+  ) => {
+    const next = { ...maintenanceForm, [field]: value };
+    setMaintenanceForm(next);
+    maintValidation.handleFieldChange(String(field), next, related);
+  };
+
   useEffect(() => {
     if (showMaintenanceModal && editingMaintId) {
       const m = maintenances.find((x) => x.id === editingMaintId);
       if (m) {
+        maintValidation.resetValidation();
         setMaintenanceForm({
           osNumero: m.osNumero || '',
           veiculoId: m.veiculoId,
           tipo: m.tipo,
-          categoria: m.categoria || '',
+          categoria: formatMaintenanceCategory(m.categoria),
           peca: m.peca || '',
           km: m.km !== null && m.km !== undefined ? String(m.km) : '',
           descricao: m.descricao || '',
@@ -235,17 +510,20 @@ export const GlobalModals: React.FC = () => {
         });
       }
     } else if (showMaintenanceModal && maintenancePrefill) {
+      maintValidation.resetValidation();
       setMaintenanceForm((prev) => ({
         ...prev,
         veiculoId: maintenancePrefill.veiculoId ?? prev.veiculoId,
-        categoria: maintenancePrefill.categoria ?? prev.categoria,
+        categoria: maintenancePrefill.categoria ? formatMaintenanceCategory(maintenancePrefill.categoria) : prev.categoria,
         peca: maintenancePrefill.peca ?? prev.peca,
         tipo: maintenancePrefill.tipo ?? prev.tipo,
       }));
       setMaintenancePrefill(null);
     } else if (!showMaintenanceModal) {
       setMaintenanceForm(emptyMaint());
+      maintValidation.resetValidation();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showMaintenanceModal, editingMaintId, maintenancePrefill, maintenances, pagamentos, setMaintenancePrefill]);
 
   const emptyFine = () => ({
@@ -261,7 +539,7 @@ export const GlobalModals: React.FC = () => {
     motorista: '',
     status: 'Pendente' as StatusMulta,
     data: today(),
-    pontos: 4,
+    pontos: '4',
     valor: '',
     tipoLancamento: 'Multa' as 'Multa' | 'NIC',
     multaOrigemId: '',
@@ -269,10 +547,92 @@ export const GlobalModals: React.FC = () => {
   });
   const [fineForm, setFineForm] = useState(emptyFine());
 
+  const fineValidation = useFormValidation<ReturnType<typeof emptyFine>>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      if (draft.tipoLancamento === 'NIC') {
+        const original = fines.find((f) => f.id === draft.multaOrigemId && !ehNic(f));
+        if (!editingFineId && (!original || (draft.veiculoId && original.veiculoId !== draft.veiculoId))) {
+          errs.multaOrigemId = 'Selecione a multa original do mesmo veículo para vincular esta NIC.';
+        }
+      }
+      if (!draft.veiculoId) errs.veiculoId = 'Selecione um veículo.';
+      const motivoErr = validateRequiredText(draft.motivo, 'Informe o motivo da infração.');
+      if (motivoErr) errs.motivo = motivoErr;
+      if (draft.identificado && draft.tipoLancamento !== 'NIC') {
+        const motErr = validateRequiredText(draft.motorista, 'Informe o nome do motorista.');
+        if (motErr) errs.motorista = motErr;
+        const ptsErr = validateInteger(draft.pontos, {
+          required: true,
+          min: 0,
+          label: 'Pontos',
+          requiredMessage: 'Informe a pontuação da multa.',
+        });
+        if (ptsErr) errs.pontos = ptsErr;
+      }
+      const dataErr = validateIsoDate(draft.data, { required: true });
+      if (dataErr) errs.data = dataErr;
+      const valErr = validateDecimal(draft.valor, {
+        required: true,
+        ...(draft.tipoLancamento === 'NIC' ? { gt: 0 } : { min: 0 }),
+        label: draft.tipoLancamento === 'NIC' ? 'Valor da NIC' : 'Valor',
+        requiredMessage:
+          draft.tipoLancamento === 'NIC' ? 'Informe o valor da NIC.' : 'Informe o valor da multa.',
+      });
+      if (valErr) errs.valor = valErr;
+      if (draft.integrarFinanceiro) {
+        const pgErrs = validatePaymentPlanFields({
+          integrarFinanceiro: true,
+          pgForma: draft.pgForma,
+          pgParcelas: draft.pgParcelas,
+          pgVenc: draft.pgVenc,
+          data: draft.data,
+        });
+        if (pgErrs.pgParcelas) errs.pgParcelas = pgErrs.pgParcelas;
+        if (pgErrs.pgVenc) errs.pgVenc = pgErrs.pgVenc;
+      }
+      return errs;
+    },
+    {
+      fieldOrder: [
+        'multaOrigemId',
+        'veiculoId',
+        'ait',
+        'status',
+        'motivo',
+        'motorista',
+        'data',
+        'pontos',
+        'valor',
+        'pgParcelas',
+        'pgVenc',
+      ],
+      fieldAliases: {
+        valorOriginal: 'valor',
+        'planoPagamento.parcelas': 'pgParcelas',
+        'planoPagamento.vencimento': 'pgVenc',
+        'planoPagamento.forma': 'pgForma',
+        parcelas: 'pgParcelas',
+        vencimento: 'pgVenc',
+      },
+    }
+  );
+
+  const updateFineField = <K extends keyof ReturnType<typeof emptyFine>>(
+    field: K,
+    value: ReturnType<typeof emptyFine>[K],
+    related?: string[]
+  ) => {
+    const next = { ...fineForm, [field]: value };
+    setFineForm(next);
+    fineValidation.handleFieldChange(String(field), next, related);
+  };
+
   useEffect(() => {
     if (showFineModal && editingFineId) {
       const f = fines.find((x) => x.id === editingFineId);
       if (f) {
+        fineValidation.resetValidation();
         setFineForm({
           ait: f.ait || '',
           veiculoId: f.veiculoId,
@@ -281,7 +641,7 @@ export const GlobalModals: React.FC = () => {
           motorista: f.identificado === false ? '' : f.motorista || '',
           status: f.status,
           data: f.data,
-          pontos: f.pontos ?? 4,
+          pontos: String(f.pontos ?? 4),
           valor: String(ehNic(f) ? f.valor : f.valorOriginal ?? f.valor),
           tipoLancamento: ehNic(f) ? 'NIC' : 'Multa',
           multaOrigemId: f.multaOrigemId || '',
@@ -295,7 +655,9 @@ export const GlobalModals: React.FC = () => {
       }
     } else if (!showFineModal) {
       setFineForm(emptyFine());
+      fineValidation.resetValidation();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showFineModal, editingFineId, fines, pagamentos]);
 
   const emptyFuel = () => ({
@@ -310,10 +672,67 @@ export const GlobalModals: React.FC = () => {
   });
   const [fuelForm, setFuelForm] = useState(emptyFuel());
 
+  const fuelValidation = useFormValidation<ReturnType<typeof emptyFuel>>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      if (!draft.veiculoId) errs.veiculoId = 'Selecione o veículo abastecido.';
+      const dataErr = validateIsoDate(draft.data, { required: true });
+      if (dataErr) errs.data = dataErr;
+      const litrosErr = validateDecimal(draft.litros, {
+        required: true,
+        gt: 0,
+        label: 'Litros',
+        requiredMessage: 'Informe a quantidade de litros.',
+      });
+      if (litrosErr) errs.litros = litrosErr;
+      const unitErr = validateDecimal(draft.valorUnit, {
+        required: true,
+        ...(liveMode ? { min: 0 } : { gt: 0 }),
+        label: 'Valor unitário',
+        requiredMessage: 'Informe o valor unitário.',
+      });
+      if (unitErr) errs.valorUnit = unitErr;
+      const kmErr = validateInteger(draft.km, {
+        required: true,
+        min: 0,
+        label: 'KM do veículo',
+        requiredMessage: 'Informe a quilometragem do veículo neste abastecimento.',
+      });
+      if (kmErr) {
+        errs.km = kmErr;
+      } else if (draft.veiculoId && !(liveMode && editingFuelId)) {
+        const veh = vehicles.find((v) => v.id === draft.veiculoId);
+        if (liveMode) {
+          if (veh && Number(draft.km) < (Number(veh.kmAtual) || 0)) {
+            errs.km = `O hodômetro não pode ser inferior ao último valor registrado (${formatNumber(veh.kmAtual)} km).`;
+          }
+        } else {
+          const chk = checkFuelKm(draft, editingFuelId);
+          if (chk.erro) errs.km = chk.erro;
+        }
+      }
+      return errs;
+    },
+    {
+      fieldOrder: ['veiculoId', 'viagemId', 'tipo', 'data', 'litros', 'valorUnit', 'km', 'fornecedor'],
+    }
+  );
+
+  const updateFuelField = <K extends keyof ReturnType<typeof emptyFuel>>(
+    field: K,
+    value: ReturnType<typeof emptyFuel>[K],
+    related?: string[]
+  ) => {
+    const next = { ...fuelForm, [field]: value };
+    setFuelForm(next);
+    fuelValidation.handleFieldChange(String(field), next, related);
+  };
+
   useEffect(() => {
     if (showFuelModal && editingFuelId) {
       const f = fuelings.find((x) => x.id === editingFuelId);
       if (f) {
+        fuelValidation.resetValidation();
         setFuelForm({
           veiculoId: f.veiculoId,
           tipo: f.tipo,
@@ -327,31 +746,37 @@ export const GlobalModals: React.FC = () => {
       }
     } else if (!showFuelModal) {
       setFuelForm(emptyFuel());
+      fuelValidation.resetValidation();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showFuelModal, editingFuelId, fuelings]);
 
   const closeTireModal = () => {
     setShowTireModal(false);
     setEditingTireId(null);
     setTireForm(emptyTire);
+    tireValidation.resetValidation();
   };
 
   const closeMaintenanceModal = () => {
     setShowMaintenanceModal(false);
     setEditingMaintId(null);
     setMaintenanceForm(emptyMaint());
+    maintValidation.resetValidation();
   };
 
   const closeFineModal = () => {
     setShowFineModal(false);
     setEditingFineId(null);
     setFineForm(emptyFine());
+    fineValidation.resetValidation();
   };
 
   const closeFuelModal = () => {
     setShowFuelModal(false);
     setEditingFuelId(null);
     setFuelForm(emptyFuel());
+    fuelValidation.resetValidation();
   };
 
   const upsertPaymentPlan = (origem: PagamentoPlano['origem'], origemId: string, form: { pgForma: 'avista' | 'parcelado'; pgMeio?: string; pgParcelas: string; pgVenc: string }, data: string) => {
@@ -377,22 +802,6 @@ export const GlobalModals: React.FC = () => {
 
   const removePaymentPlan = (origem: PagamentoPlano['origem'], origemId: string) => {
     setPagamentos((prev) => prev.filter((p) => !(p.origem === origem && p.origemId === origemId)));
-  };
-
-  const validatePaymentPlan = (form: { integrarFinanceiro: boolean; pgForma: 'avista' | 'parcelado'; pgParcelas: string; pgVenc: string; data: string }) => {
-    if (!form.integrarFinanceiro) return true;
-    if (form.pgForma === 'parcelado') {
-      const count = Math.round(Number(form.pgParcelas));
-      if (!(count >= 2 && count <= 48)) {
-        showToast('Informe de 2 a 48 parcelas para integrar com o financeiro.', 'error');
-        return false;
-      }
-    }
-    if (!(form.pgVenc || form.data)) {
-      showToast('Informe o vencimento para integrar com o financeiro.', 'error');
-      return false;
-    }
-    return true;
   };
 
   const paymentTerms = (form: typeof maintenanceForm | typeof fineForm) => form.integrarFinanceiro ? {
@@ -482,27 +891,22 @@ export const GlobalModals: React.FC = () => {
     const { tire, targetAction, targetVehicleId, targetSlotCode } = tireActionModal;
     const { tireNow, kmInicial, kmFinal, calc, veiculo } = info;
     if (targetAction === 'Recapar' && tireNow.classificacao === 'Recapar' && tireNow.reformas?.length) {
-      showToast('Conclua a recapagem em andamento antes de enviar o pneu novamente.', 'warning');
+      const msg = 'Conclua a recapagem em andamento antes de enviar o pneu novamente.';
+      tireActionValidation.setFormError(msg);
+      showToast(msg, 'warning');
+      return;
+    }
+    const draft = currentTireActionDraft();
+    if (!tireActionValidation.validateAll(draft)) {
+      showToast('Corrija os campos destacados antes de confirmar.', 'error');
       return;
     }
     if (!calc.ok) {
+      tireActionValidation.setFieldError('actionKmInput', calc.erro);
       showToast(calc.erro, 'error');
       return;
     }
     const kmVeic = actionKmVeiculoInput === '' ? null : Number(actionKmVeiculoInput);
-    if (kmVeic !== null) {
-      if (!Number.isFinite(kmVeic) || kmVeic < 0) {
-        showToast('Informe um KM do veículo válido.', 'error');
-        return;
-      }
-      if (veiculo && kmVeic < (Number(veiculo.kmAtual) || 0)) {
-        showToast(
-          `KM do veículo menor que o hodômetro atual de ${veiculo.placa} (${formatNumber(veiculo.kmAtual)} km).`,
-          'error'
-        );
-        return;
-      }
-    }
 
     if (liveMode) {
       // Contrato do backend: kmRodados = KM final − KM inicial; kmVeiculo atualiza o hodômetro atomicamente.
@@ -514,7 +918,11 @@ export const GlobalModals: React.FC = () => {
           ...vehicleReading, kmRodados: kmFinal === null ? null : calc.km,
           localEstoque: actionStockLocInput || 'Almoxarifado Geral', tipoBanda: actionBandaInput || null,
           fornecedor: actionFornecedorInput || null, valor: Math.max(0, Number(actionValorInput) || 0), obs: actionObsInput,
-        }, 'Movimentação do pneu registrada.', true, actionMovId);
+        }, 'Movimentação do pneu registrada.', true, actionMovId, {
+          onError: (err) => {
+            tireActionValidation.applyServerError(err);
+          },
+        });
         if (!ok) return;
         setTireActionModal(null); setSelectedTireForActionId(null);
       })();
@@ -620,8 +1028,17 @@ export const GlobalModals: React.FC = () => {
 
   const handleCreateVehicle = (e: React.FormEvent) => {
     e.preventDefault();
+    if (liveMode && companyLimitReached) {
+      const msg = 'A capacidade de veículos contratada pela empresa foi atingida.';
+      vehicleValidation.setFormError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+    if (!vehicleValidation.validateAll(vehicleForm)) {
+      showToast('Corrija os campos destacados antes de salvar o veículo.', 'error');
+      return;
+    }
     if (liveMode) {
-      if (!vehicleForm.placa.trim() || !vehicleForm.categoria.trim()) return;
       void awaitLive('post', '/veiculos', {
         placa: vehicleForm.placa.toUpperCase().trim(), uf: vehicleForm.uf.toUpperCase().trim() || 'MG',
         modelo: vehicleForm.modelo.trim() || vehicleForm.categoria.trim(),
@@ -631,16 +1048,18 @@ export const GlobalModals: React.FC = () => {
         centroCustoId: vehicleForm.centroCustoId || null,
         kmAtual: Math.max(0, Number(vehicleForm.kmAtual) || 0),
         kmBase: Math.max(0, Number(vehicleForm.kmAtual) || 0), status: 'Operando',
-      }, 'Veículo cadastrado.').then(ok => {
+      }, 'Veículo cadastrado.', undefined, undefined, {
+        onError: (err) => {
+          vehicleValidation.applyServerError(err);
+        },
+      }).then(ok => {
         if (ok) {
-          setShowVehicleModal(false);
-          setVehicleForm(emptyVehicle);
+          closeVehicleModal();
           void revalidarSessao();
         }
       });
       return;
     }
-    if (!vehicleForm.placa.trim() || !vehicleForm.categoria.trim()) return;
     const nv = {
       id: 'v-' + Date.now(),
       placa: vehicleForm.placa.toUpperCase().trim(),
@@ -657,25 +1076,30 @@ export const GlobalModals: React.FC = () => {
     };
     setVehicles((p) => [...p, nv]);
     if (!selectedChassisVehicleId) setSelectedChassisVehicleId(nv.id);
-    setShowVehicleModal(false);
-    setVehicleForm(emptyVehicle);
+    closeVehicleModal();
     showToast(`Veículo ${nv.placa} cadastrado!`);
   };
 
   const handleCreateTire = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!tireValidation.validateAll(tireForm)) {
+      showToast('Corrija os campos destacados antes de salvar o pneu.', 'error');
+      return;
+    }
     if (liveMode) {
-      if (!tireForm.fogo.trim() || !tireForm.marca.trim()) return;
       void awaitLive('post', '/pneus', {
         fogo: tireForm.fogo.toUpperCase().trim(), marca: tireForm.marca.trim(),
         medida: tireForm.medida.trim() || '295/80 R22.5',
         sulcoMm: Number(tireForm.sulcoMm), recapagens: Number(tireForm.recapagens),
         kmInicial: Math.max(0, Number(tireForm.kmInicial) || 0),
         localEstoque: tireForm.localEstoque || 'Prateleira A-01',
-      }, 'Pneu cadastrado.').then(ok => {if (ok) closeTireModal();});
+      }, 'Pneu cadastrado.', undefined, undefined, {
+        onError: (err) => {
+          tireValidation.applyServerError(err);
+        },
+      }).then(ok => {if (ok) closeTireModal();});
       return;
     }
-    if (!tireForm.fogo.trim() || !tireForm.marca.trim()) return;
     const kmIni = Math.max(0, Number(tireForm.kmInicial) || 0);
     const nt = {
       id: 't-' + Date.now(),
@@ -713,20 +1137,29 @@ export const GlobalModals: React.FC = () => {
 
   const handleUpdateTire = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!tireValidation.validateAll(tireForm)) {
+      showToast('Corrija os campos destacados antes de salvar o pneu.', 'error');
+      return;
+    }
     if (liveMode) {
       const old = tires.find(t => t.id === editingTireId);
       if (!old) return;
       if (old.fogo !== tireForm.fogo.toUpperCase().trim() || old.recapagens !== Number(tireForm.recapagens) || old.kmTotal !== Number(tireForm.kmInicial)) {
-        showToast('O número de fogo, as recapagens e o histórico de KM não podem ser alterados por aqui. Use as operações de pneu.', 'warning');
+        const msg = 'O número de fogo, as recapagens e o histórico de KM não podem ser alterados por aqui. Use as operações de pneu.';
+        tireValidation.setFormError(msg);
+        showToast(msg, 'warning');
         return;
       }
       void awaitLive('patch', `/pneus/${old.id}`, {
         marca: tireForm.marca.trim(), medida: tireForm.medida.trim(),
         sulcoMm: Number(tireForm.sulcoMm), localEstoque: tireForm.localEstoque,
-      }, 'Pneu atualizado.').then(ok => {if (ok) closeTireModal();});
+      }, 'Pneu atualizado.', undefined, undefined, {
+        onError: (err) => {
+          tireValidation.applyServerError(err);
+        },
+      }).then(ok => {if (ok) closeTireModal();});
       return;
     }
-    if (!tireForm.fogo.trim() || !tireForm.marca.trim()) return;
     setTires((p) =>
       p.map((t) =>
         t.id === editingTireId
@@ -803,16 +1236,15 @@ export const GlobalModals: React.FC = () => {
 
   const handleCreateMaintenance = (e: React.FormEvent) => {
     e.preventDefault();
-    if (maintenanceForm.tipo === 'Pneus / Recapagem') {
-      showToast('Pneus e recapagens são lançados em Pneus e estoque, pelas movimentações do pneu.', 'error');
+    if (!maintValidation.validateAll(maintenanceForm)) {
+      showToast('Corrija os campos destacados antes de salvar a manutenção.', 'error');
       return;
     }
-    if (!validatePaymentPlan(maintenanceForm)) return;
+    const categoriaNorm = normalizeMaintenanceCategory(maintenanceForm.categoria);
     if (liveMode) {
-      if (!maintenanceForm.veiculoId || !maintenanceForm.descricao.trim() || !maintenanceForm.categoria) return;
       const item = {
         veiculoId: maintenanceForm.veiculoId, osNumero: maintenanceForm.osNumero.trim(),
-        tipo: maintenanceForm.tipo, categoria: maintenanceForm.categoria,
+        tipo: maintenanceForm.tipo, categoria: categoriaNorm,
         peca: maintenanceForm.peca.trim(), km: maintenanceForm.km === '' ? null : Number(maintenanceForm.km),
         descricao: maintenanceForm.descricao.trim(),
         fornecedor: maintenanceForm.fornecedor.trim() || 'Oficina Credenciada',
@@ -820,19 +1252,16 @@ export const GlobalModals: React.FC = () => {
         integrarFinanceiro: !!maintenanceForm.integrarFinanceiro,
         planoPagamento: paymentTerms(maintenanceForm),
       };
-      void awaitLive('post', '/manutencoes', item, 'Manutenção registrada.', true)
-        .then(ok => {if (ok) closeMaintenanceModal();});
+      void awaitLive('post', '/manutencoes', item, 'Manutenção registrada.', true, undefined, {
+        onError: (err) => {
+          maintValidation.applyServerError(err);
+        },
+      }).then(ok => {if (ok) closeMaintenanceModal();});
       return;
     }
-    if (
-      !maintenanceForm.veiculoId ||
-      !maintenanceForm.descricao.trim() ||
-      !maintenanceForm.valor ||
-      !maintenanceForm.categoria
-    )
-      return;
     const { erro, veh, km } = checkMaintenanceKm(maintenanceForm);
     if (erro || !veh) {
+      maintValidation.setFieldError('km', erro || 'Selecione um veículo válido.');
       showToast(erro || 'Veículo inválido', 'error');
       return;
     }
@@ -843,7 +1272,7 @@ export const GlobalModals: React.FC = () => {
         maintenanceForm.osNumero.trim() || `OS-${Math.floor(1000 + Math.random() * 9000)}`,
       veiculoId: maintenanceForm.veiculoId,
       tipo: maintenanceForm.tipo,
-      categoria: maintenanceForm.categoria,
+      categoria: categoriaNorm,
       peca: (maintenanceForm.peca || '').trim(),
       km,
       descricao: maintenanceForm.descricao.trim(),
@@ -871,36 +1300,40 @@ export const GlobalModals: React.FC = () => {
 
   const handleUpdateMaintenance = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validatePaymentPlan(maintenanceForm)) return;
+    if (!maintValidation.validateAll(maintenanceForm)) {
+      showToast('Corrija os campos destacados antes de salvar a manutenção.', 'error');
+      return;
+    }
+    const categoriaNorm = normalizeMaintenanceCategory(maintenanceForm.categoria);
     if (liveMode) {
       const old = maintenances.find(m => m.id === editingMaintId);
       if (!old) return;
       if (old.veiculoId !== maintenanceForm.veiculoId || Number(old.km) !== Number(maintenanceForm.km) || old.data !== maintenanceForm.data) {
-        showToast('Após o lançamento, KM, data e veículo não podem ser alterados. Solicite uma conciliação administrativa.', 'warning');
+        const msg = 'Após o lançamento, KM, data e veículo não podem ser alterados. Solicite uma conciliação administrativa.';
+        maintValidation.setFormError(msg);
+        showToast(msg, 'warning');
         return;
       }
       void awaitLive('patch', `/manutencoes/${old.id}`, {
         osNumero: maintenanceForm.osNumero, tipo: maintenanceForm.tipo,
-        categoria: maintenanceForm.categoria, peca: maintenanceForm.peca,
+        categoria: categoriaNorm, peca: maintenanceForm.peca,
         descricao: maintenanceForm.descricao.trim(),
         fornecedor: maintenanceForm.fornecedor.trim() || 'Oficina Credenciada',
         valor: Number(maintenanceForm.valor),
         integrarFinanceiro: !!maintenanceForm.integrarFinanceiro,
         planoPagamento: paymentTerms(maintenanceForm),
-      }, 'Manutenção atualizada.').then(ok => {if (ok) closeMaintenanceModal();});
+      }, 'Manutenção atualizada.', undefined, undefined, {
+        onError: (err) => {
+          maintValidation.applyServerError(err);
+        },
+      }).then(ok => {if (ok) closeMaintenanceModal();});
       return;
     }
     const old = maintenances.find((m) => m.id === editingMaintId);
-    if (
-      !old ||
-      !maintenanceForm.veiculoId ||
-      !maintenanceForm.descricao.trim() ||
-      !maintenanceForm.valor ||
-      !maintenanceForm.categoria
-    )
-      return;
+    if (!old) return;
     const { erro, veh, km } = checkMaintenanceKm(maintenanceForm, editingMaintId);
     if (erro || !veh) {
+      maintValidation.setFieldError('km', erro || 'Selecione um veículo válido.');
       showToast(erro || 'Veículo inválido', 'error');
       return;
     }
@@ -909,7 +1342,7 @@ export const GlobalModals: React.FC = () => {
       osNumero: maintenanceForm.osNumero.trim() || old.osNumero,
       veiculoId: veh.id,
       tipo: maintenanceForm.tipo,
-      categoria: maintenanceForm.categoria,
+      categoria: categoriaNorm,
       peca: (maintenanceForm.peca || '').trim(),
       km,
       descricao: maintenanceForm.descricao.trim(),
@@ -1016,21 +1449,28 @@ export const GlobalModals: React.FC = () => {
 
   const handleCreateFuel = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!fuelValidation.validateAll(fuelForm)) {
+      showToast('Corrija os campos destacados antes de salvar o abastecimento.', 'error');
+      return;
+    }
     if (liveMode) {
-      if (!fuelForm.veiculoId || Number(fuelForm.litros) <= 0) return;
       void awaitLive('post', '/abastecimentos', {
         veiculoId: fuelForm.veiculoId, tipo: fuelForm.tipo, data: fuelForm.data,
         litros: Number(fuelForm.litros), valorUnit: Number(fuelForm.valorUnit),
         km: Number(fuelForm.km), fornecedor: fuelForm.fornecedor.trim() || 'Posto não informado',
         viagemId: fuelForm.viagemId || null
-      }, 'Abastecimento registrado.', true).then(ok => {if (ok) closeFuelModal();});
+      }, 'Abastecimento registrado.', true, undefined, {
+        onError: (err) => {
+          fuelValidation.applyServerError(err);
+        },
+      }).then(ok => {if (ok) closeFuelModal();});
       return;
     }
     const litros = Number(fuelForm.litros);
     const unit = Number(fuelForm.valorUnit);
-    if (!fuelForm.veiculoId || !(litros > 0) || !(unit > 0)) return;
     const { erro, veh, km } = checkFuelKm(fuelForm);
     if (erro || !veh) {
+      fuelValidation.setFieldError('km', erro || 'Selecione um veículo válido.');
       showToast(erro || 'Veículo inválido', 'error');
       return;
     }
@@ -1069,25 +1509,37 @@ export const GlobalModals: React.FC = () => {
 
   const handleUpdateFuel = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!fuelValidation.validateAll(fuelForm)) {
+      showToast('Corrija os campos destacados antes de salvar o abastecimento.', 'error');
+      return;
+    }
     if (liveMode) {
       const old = fuelings.find(f => f.id === editingFuelId);
       if (!old) return;
       if (old.veiculoId !== fuelForm.veiculoId || old.km !== Number(fuelForm.km) || old.data !== fuelForm.data) {
-        showToast('Para corrigir o veículo, a data ou o hodômetro deste abastecimento, solicite uma conciliação.', 'warning'); return;
+        const msg = 'Para corrigir o veículo, a data ou o hodômetro deste abastecimento, solicite uma conciliação.';
+        fuelValidation.setFormError(msg);
+        showToast(msg, 'warning');
+        return;
       }
       void awaitLive('patch', `/abastecimentos/${old.id}`, {
         tipo: fuelForm.tipo, litros: Number(fuelForm.litros),
         valorUnit: Number(fuelForm.valorUnit), fornecedor: fuelForm.fornecedor.trim() || 'Posto não informado',
         viagemId: fuelForm.viagemId || null,
-      }, 'Abastecimento atualizado.').then(ok => {if (ok) closeFuelModal();});
+      }, 'Abastecimento atualizado.', undefined, undefined, {
+        onError: (err) => {
+          fuelValidation.applyServerError(err);
+        },
+      }).then(ok => {if (ok) closeFuelModal();});
       return;
     }
     const old = fuelings.find((f) => f.id === editingFuelId);
     const litros = Number(fuelForm.litros);
     const unit = Number(fuelForm.valorUnit);
-    if (!old || !fuelForm.veiculoId || !(litros > 0) || !(unit > 0)) return;
+    if (!old) return;
     const { erro, veh, km } = checkFuelKm(fuelForm, editingFuelId);
     if (erro || !veh) {
+      fuelValidation.setFieldError('km', erro || 'Selecione um veículo válido.');
       showToast(erro || 'Veículo inválido', 'error');
       return;
     }
@@ -1116,13 +1568,18 @@ export const GlobalModals: React.FC = () => {
 
   const handleCreateFine = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validatePaymentPlan(fineForm)) return;
+    if (!fineValidation.validateAll(fineForm)) {
+      showToast('Corrija os campos destacados antes de salvar a multa.', 'error');
+      return;
+    }
     if (liveMode) {
-      if (!fineForm.veiculoId || !fineForm.motivo.trim() || !fineForm.valor) return;
       const nic = fineForm.tipoLancamento === 'NIC';
       const original = nic ? fines.find((f) => f.id === fineForm.multaOrigemId && !ehNic(f)) : null;
       if (nic && (!original || original.veiculoId !== fineForm.veiculoId)) {
-        showToast('Selecione uma multa original do mesmo veículo para criar a NIC.', 'error'); return;
+        const msg = 'Selecione uma multa original do mesmo veículo para criar a NIC.';
+        fineValidation.setFieldError('multaOrigemId', msg);
+        showToast(msg, 'error');
+        return;
       }
       void awaitLive('post', '/multas', {
         tipoLancamento: fineForm.tipoLancamento, multaOrigemId: original?.id ?? null,
@@ -1132,21 +1589,26 @@ export const GlobalModals: React.FC = () => {
         data: fineForm.data, pontos: Number(fineForm.pontos), valorOriginal: Number(fineForm.valor),
         integrarFinanceiro: !!fineForm.integrarFinanceiro,
         planoPagamento: paymentTerms(fineForm),
-      }, 'Multa registrada.', true)
-        .then(ok => {if (ok) closeFineModal();});
+      }, 'Multa registrada.', true, undefined, {
+        onError: (err) => {
+          fineValidation.applyServerError(err);
+        },
+      }).then(ok => {if (ok) closeFineModal();});
       return;
     }
-    if (!fineForm.veiculoId || !fineForm.motivo.trim() || !fineForm.valor) return;
     if (fineForm.tipoLancamento === 'NIC') {
       // NIC = lançamento próprio, vinculado (por ID) a uma multa original já cadastrada.
       const original = fines.find((x) => x.id === fineForm.multaOrigemId);
       if (!original || ehNic(original)) {
-        showToast('Selecione a multa original à qual esta NIC pertence.', 'error');
+        const msg = 'Selecione a multa original à qual esta NIC pertence.';
+        fineValidation.setFieldError('multaOrigemId', msg);
+        showToast(msg, 'error');
         return;
       }
       const valorNic = Number(fineForm.valor) || 0;
       if (!(valorNic > 0)) {
-        showToast('Informe o valor da NIC.', 'error');
+        fineValidation.setFieldError('valor', 'Informe um valor maior que zero.');
+        showToast('Informe um valor maior que zero.', 'error');
         return;
       }
       const nicRec: Multa = {
@@ -1207,23 +1669,32 @@ export const GlobalModals: React.FC = () => {
 
   const handleUpdateFine = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validatePaymentPlan(fineForm)) return;
+    if (!fineValidation.validateAll(fineForm)) {
+      showToast('Corrija os campos destacados antes de salvar a multa.', 'error');
+      return;
+    }
     if (liveMode) {
       const old = fines.find(f => f.id === editingFineId);
       if (!old) return;
       if (old.veiculoId !== fineForm.veiculoId || old.motivo !== fineForm.motivo.trim() || old.data !== fineForm.data || (old.valorOriginal ?? old.valor) !== Number(fineForm.valor) || old.ait !== fineForm.ait.trim() || old.identificado !== fineForm.identificado || (old.motorista || '') !== (fineForm.identificado ? fineForm.motorista || '' : 'Não identificado') || old.pontos !== (fineForm.identificado ? Number(fineForm.pontos) : 0)) {
-        showToast('Somente a situação da multa pode ser alterada por aqui. Os demais dados permanecerão iguais.', 'warning'); return;
+        const msg = 'Somente a situação da multa pode ser alterada por aqui. Os demais dados permanecerão iguais.';
+        fineValidation.setFormError(msg);
+        showToast(msg, 'warning');
+        return;
       }
       void awaitLive('patch', `/multas/${old.id}/status`, {
         status: fineForm.status,
         integrarFinanceiro: !!fineForm.integrarFinanceiro,
         planoPagamento: paymentTerms(fineForm),
-      }, 'Status da multa atualizado.')
-        .then(ok => {if (ok) closeFineModal();});
+      }, 'Status da multa atualizado.', undefined, undefined, {
+        onError: (err) => {
+          fineValidation.applyServerError(err);
+        },
+      }).then(ok => {if (ok) closeFineModal();});
       return;
     }
     const old = fines.find((f) => f.id === editingFineId);
-    if (!old || !fineForm.veiculoId || !fineForm.motivo.trim() || !fineForm.valor) return;
+    if (!old) return;
     if (ehNic(old)) {
       // A NIC continua um lançamento próprio: só dados dela mudam; a multa original não é tocada.
       const valorNic = Number(fineForm.valor) || 0;
@@ -1286,7 +1757,7 @@ export const GlobalModals: React.FC = () => {
           id: m.id,
           data: m.data,
           titulo: `${m.tipo} · ${m.osNumero}`,
-          texto: `${m.categoria ? m.categoria + ' · ' : ''}${
+          texto: `${m.categoria ? formatMaintenanceCategory(m.categoria) + ' · ' : ''}${
             m.km ? formatNumber(m.km) + ' km · ' : ''
           }${m.descricao}`,
           valor: m.valor,
@@ -1523,7 +1994,13 @@ export const GlobalModals: React.FC = () => {
           }`}
           onClose={() => setTireActionModal(null)}
         >
-          <form onSubmit={handleConfirmTireOperation} className="space-y-4">
+          <form
+            ref={tireActionValidation.formRef}
+            noValidate
+            onSubmit={handleConfirmTireOperation}
+            className="space-y-4"
+          >
+            <FormErrorBanner message={tireActionValidation.formError} />
             {(() => {
               const info = tireActionInfo();
               if (!info) return null;
@@ -1540,22 +2017,43 @@ export const GlobalModals: React.FC = () => {
                         title="Último KM rodado registrado neste pneu"
                       />
                     </Field>
-                    <Field label="KM final do pneu">
+                    <Field
+                      label="KM final do pneu"
+                      error={tireActionValidation.errorFor('actionKmInput') || (!calc.ok ? calc.erro : undefined)}
+                    >
                       <input
                         type="number"
+                        name="actionKmInput"
+                        data-field="actionKmInput"
                         min={kmInicial}
                         className="inp mono"
                         placeholder={String(kmInicial)}
                         autoFocus
                         value={actionKmInput}
+                        onBlur={() =>
+                          tireActionValidation.handleFieldBlur(
+                            'actionKmInput',
+                            currentTireActionDraft()
+                          )
+                        }
                         onChange={(e) => {
                           const nextVal = e.target.value;
                           setActionKmInput(nextVal);
+                          let nextKmVeic = actionKmVeiculoInput;
                           if (!actionKmVeiculoEdited && veiculo) {
                             const parsed = nextVal === '' ? null : Number(nextVal);
                             const delta = parsed !== null && Number.isFinite(parsed) && parsed >= kmInicial ? parsed - kmInicial : 0;
-                            setActionKmVeiculoInput(String((Number(veiculo.kmAtual) || 0) + delta));
+                            nextKmVeic = String((Number(veiculo.kmAtual) || 0) + delta);
+                            setActionKmVeiculoInput(nextKmVeic);
                           }
+                          tireActionValidation.handleFieldChange(
+                            'actionKmInput',
+                            currentTireActionDraft({
+                              actionKmInput: nextVal,
+                              actionKmVeiculoInput: nextKmVeic,
+                            }),
+                            ['actionKmVeiculoInput']
+                          );
                         }}
                       />
                     </Field>
@@ -1569,55 +2067,85 @@ export const GlobalModals: React.FC = () => {
                       />
                     </Field>
                   </div>
-                  {!calc.ok && (
-                    <div className="ef-t12_5" style={{ color: 'var(--red-ink)' }}>
-                      {calc.erro}
-                    </div>
-                  )}
                   {(veiculo || tireActionModal.targetVehicleId) && (
                     <Field
                       label={`KM do veículo${veiculo ? ` ${veiculo.placa}` : ''} (hodômetro atual ${
                         veiculo ? formatNumber(veiculo.kmAtual) : '—'
                       } km)`}
+                      error={tireActionValidation.errorFor('actionKmVeiculoInput')}
+                      help={
+                        veiculo && calc.ok && calc.km > 0 && !actionKmVeiculoEdited
+                          ? `Somando +${formatNumber(calc.km)} km automaticamente ao hodômetro de ${veiculo.placa}. Você pode ajustar se necessário.`
+                          : undefined
+                      }
                     >
                       <input
                         type="number"
+                        name="actionKmVeiculoInput"
+                        data-field="actionKmVeiculoInput"
                         min={veiculo ? Number(veiculo.kmAtual) || 0 : 0}
                         className="inp mono"
                         placeholder="Leitura do hodômetro do veículo"
                         value={actionKmVeiculoInput}
+                        onBlur={() =>
+                          tireActionValidation.handleFieldBlur(
+                            'actionKmVeiculoInput',
+                            currentTireActionDraft()
+                          )
+                        }
                         onChange={(e) => {
                           setActionKmVeiculoEdited(true);
                           setActionKmVeiculoInput(e.target.value);
+                          tireActionValidation.handleFieldChange(
+                            'actionKmVeiculoInput',
+                            currentTireActionDraft({ actionKmVeiculoInput: e.target.value })
+                          );
                         }}
                       />
-                      {veiculo && calc.ok && calc.km > 0 && !actionKmVeiculoEdited && (
-                        <span className="ef-field-help">
-                          Somando +{formatNumber(calc.km)} km automaticamente ao hodômetro de {veiculo.placa}. Você pode ajustar se necessário.
-                        </span>
-                      )}
                     </Field>
                   )}
                 </>
               );
             })()}
             {tireActionModal.targetAction === 'Estocar' && (
-              <Field label="Local no estoque">
+              <Field label="Local no estoque" error={tireActionValidation.errorFor('actionStockLocInput')}>
                 <input
+                  name="actionStockLocInput"
+                  data-field="actionStockLocInput"
                   className="inp"
                   value={actionStockLocInput}
-                  onChange={(e) => setActionStockLocInput(e.target.value)}
+                  onChange={(e) => {
+                    setActionStockLocInput(e.target.value);
+                    tireActionValidation.handleFieldChange(
+                      'actionStockLocInput',
+                      currentTireActionDraft({ actionStockLocInput: e.target.value })
+                    );
+                  }}
                 />
               </Field>
             )}
             {tireActionModal.targetAction === 'Recapar' && (
               <>
-                <Field label="Pneus (tipo de banda)">
+                <Field label="Pneus (tipo de banda)" error={tireActionValidation.errorFor('actionBandaInput')}>
                   <select
+                    name="actionBandaInput"
+                    data-field="actionBandaInput"
                     required
                     className="inp"
                     value={actionBandaInput}
-                    onChange={(e) => setActionBandaInput(e.target.value)}
+                    onBlur={() =>
+                      tireActionValidation.handleFieldBlur(
+                        'actionBandaInput',
+                        currentTireActionDraft()
+                      )
+                    }
+                    onChange={(e) => {
+                      setActionBandaInput(e.target.value);
+                      tireActionValidation.handleFieldChange(
+                        'actionBandaInput',
+                        currentTireActionDraft({ actionBandaInput: e.target.value })
+                      );
+                    }}
                   >
                     <option value="">Selecione...</option>
                     {BANDAS_PNEU.map((b) => (
@@ -1628,32 +2156,74 @@ export const GlobalModals: React.FC = () => {
                   </select>
                 </Field>
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="Fornecedor da reforma">
+                  <Field
+                    label="Fornecedor da reforma"
+                    error={tireActionValidation.errorFor('actionFornecedorInput')}
+                  >
                     <input
+                      name="actionFornecedorInput"
+                      data-field="actionFornecedorInput"
                       required
                       className="inp"
                       value={actionFornecedorInput}
-                      onChange={(e) => setActionFornecedorInput(e.target.value)}
+                      onBlur={() =>
+                        tireActionValidation.handleFieldBlur(
+                          'actionFornecedorInput',
+                          currentTireActionDraft()
+                        )
+                      }
+                      onChange={(e) => {
+                        setActionFornecedorInput(e.target.value);
+                        tireActionValidation.handleFieldChange(
+                          'actionFornecedorInput',
+                          currentTireActionDraft({ actionFornecedorInput: e.target.value })
+                        );
+                      }}
                     />
                   </Field>
-                  <Field label="Valor da reforma (R$)">
+                  <Field
+                    label="Valor da reforma (R$)"
+                    error={tireActionValidation.errorFor('actionValorInput')}
+                  >
                     <input
                       type="number"
+                      name="actionValorInput"
+                      data-field="actionValorInput"
                       min="0"
                       step="0.01"
                       className="inp mono"
                       value={actionValorInput}
-                      onChange={(e) => setActionValorInput(e.target.value)}
+                      onBlur={() =>
+                        tireActionValidation.handleFieldBlur(
+                          'actionValorInput',
+                          currentTireActionDraft()
+                        )
+                      }
+                      onChange={(e) => {
+                        setActionValorInput(e.target.value);
+                        tireActionValidation.handleFieldChange(
+                          'actionValorInput',
+                          currentTireActionDraft({ actionValorInput: e.target.value })
+                        );
+                      }}
                     />
                   </Field>
                 </div>
               </>
             )}
-            <Field label="Observação">
+            <Field label="Observação" error={tireActionValidation.errorFor('actionObsInput')}>
               <input
+                name="actionObsInput"
+                data-field="actionObsInput"
                 className="inp"
                 value={actionObsInput}
-                onChange={(e) => setActionObsInput(e.target.value)}
+                onChange={(e) => {
+                  setActionObsInput(e.target.value);
+                  tireActionValidation.handleFieldChange(
+                    'actionObsInput',
+                    currentTireActionDraft({ actionObsInput: e.target.value })
+                  );
+                }}
               />
             </Field>
             <FormActions
@@ -1813,8 +2383,13 @@ export const GlobalModals: React.FC = () => {
       })()}
 
       {presentVehicle && (!liveMode || capabilities.canManageVehicles) && (
-        <Modal open={showVehicleModal} title="Cadastrar veículo" onClose={() => setShowVehicleModal(false)}>
-          <form onSubmit={handleCreateVehicle} className="space-y-3">
+        <Modal open={showVehicleModal} title="Cadastrar veículo" onClose={closeVehicleModal}>
+          <form
+            ref={vehicleValidation.formRef}
+            noValidate
+            onSubmit={handleCreateVehicle}
+            className="space-y-3"
+          >
             {liveMode && companyVehicleLimit !== null && (
               <div
                 className="ef-t12_5 px-3 py-2 rounded-lg"
@@ -1828,90 +2403,143 @@ export const GlobalModals: React.FC = () => {
                   : `Capacidade da empresa: ${companyVehicleCount} de ${companyVehicleLimit} veículos cadastrados.`}
               </div>
             )}
+            <FormErrorBanner message={vehicleValidation.formError} />
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2">
-                <Field label="Placa">
+                <Field label="Placa" error={vehicleValidation.errorFor('placa')}>
                   <input
+                    name="placa"
+                    data-field="placa"
                     required
                     className="inp mono"
                     placeholder="OPG-2469"
                     value={vehicleForm.placa}
-                    onChange={(e) => setVehicleForm({ ...vehicleForm, placa: e.target.value })}
+                    onBlur={() => vehicleValidation.handleFieldBlur('placa', vehicleForm)}
+                    onChange={(e) => updateVehicleField('placa', e.target.value)}
                   />
                 </Field>
               </div>
-              <Field label="UF">
+              <Field label="UF" error={vehicleValidation.errorFor('uf')}>
                 <input
+                  name="uf"
+                  data-field="uf"
                   maxLength={2}
                   className="inp mono"
                   value={vehicleForm.uf}
-                  onChange={(e) => setVehicleForm({ ...vehicleForm, uf: e.target.value })}
+                  onBlur={() => vehicleValidation.handleFieldBlur('uf', vehicleForm)}
+                  onChange={(e) => updateVehicleField('uf', e.target.value.toUpperCase())}
                 />
               </Field>
             </div>
-            <Field label="Categoria">
+            <Field
+              label="Categoria"
+              error={vehicleValidation.errorFor('categoria')}
+              help="Para carretas, selecione Carreta e informe a quantidade de eixos. O desenho específico respeita a mesma configuração de pneus por eixo."
+            >
               <input
+                name="categoria"
+                data-field="categoria"
                 required
                 className="inp"
                 placeholder="Ex.: Cavalo Trucado 3 Eixos ou Carreta"
                 list="frotawise-categorias-veiculo"
                 value={vehicleForm.categoria}
-                onChange={(e) => setVehicleForm({ ...vehicleForm, categoria: e.target.value })}
+                onBlur={() => vehicleValidation.handleFieldBlur('categoria', vehicleForm)}
+                onChange={(e) => updateVehicleField('categoria', e.target.value)}
               />
-              <datalist id="frotawise-categorias-veiculo">
-                <option value="Carreta" /><option value="Cavalo Mecânico" /><option value="Caminhão Toco" />
-                <option value="Caminhão Truck" /><option value="Bitruck" />
-              </datalist>
-              <p className="ef-t12" style={{ color: 'var(--mute)' }}>Para carretas, selecione Carreta e informe a quantidade de eixos. O desenho específico respeita a mesma configuração de pneus por eixo.</p>
             </Field>
-            <Field label="Marca / modelo">
+            <datalist id="frotawise-categorias-veiculo">
+              <option value="Carreta" /><option value="Cavalo Mecânico" /><option value="Caminhão Toco" />
+              <option value="Caminhão Truck" /><option value="Bitruck" />
+            </datalist>
+            <Field label="Marca / modelo" error={vehicleValidation.errorFor('modelo')}>
               <input
+                name="modelo"
+                data-field="modelo"
                 className="inp"
                 value={vehicleForm.modelo}
-                onChange={(e) => setVehicleForm({ ...vehicleForm, modelo: e.target.value })}
+                onBlur={() => vehicleValidation.handleFieldBlur('modelo', vehicleForm)}
+                onChange={(e) => updateVehicleField('modelo', e.target.value)}
               />
             </Field>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Renavam (opcional)">
-                <input className="inp mono" inputMode="numeric" maxLength={11} placeholder="Somente números" value={vehicleForm.renavam} onChange={(e) => setVehicleForm({ ...vehicleForm, renavam: e.target.value.replace(/\D/g, '').slice(0, 11) })} />
+              <Field label="RENAVAM (opcional)" error={vehicleValidation.errorFor('renavam')}>
+                <input
+                  name="renavam"
+                  data-field="renavam"
+                  className="inp mono"
+                  inputMode="numeric"
+                  maxLength={11}
+                  placeholder="Somente números"
+                  value={vehicleForm.renavam}
+                  onBlur={() => vehicleValidation.handleFieldBlur('renavam', vehicleForm)}
+                  onChange={(e) =>
+                    updateVehicleField('renavam', e.target.value.replace(/\D/g, '').slice(0, 11))
+                  }
+                />
               </Field>
-              <Field label="Chassi / VIN (opcional)">
-                <input className="inp mono" maxLength={30} placeholder="Número de identificação" value={vehicleForm.chassi} onChange={(e) => setVehicleForm({ ...vehicleForm, chassi: e.target.value.toUpperCase().trimStart() })} />
+              <Field label="Chassi / VIN (opcional)" error={vehicleValidation.errorFor('chassi')}>
+                <input
+                  name="chassi"
+                  data-field="chassi"
+                  className="inp mono"
+                  maxLength={30}
+                  placeholder="Número de identificação"
+                  value={vehicleForm.chassi}
+                  onBlur={() => vehicleValidation.handleFieldBlur('chassi', vehicleForm)}
+                  onChange={(e) =>
+                    updateVehicleField('chassi', e.target.value.toUpperCase().trimStart())
+                  }
+                />
               </Field>
             </div>
-            <Field label="Centro de Custo">
-              <select className="inp" value={vehicleForm.centroCustoId} onChange={(e) => setVehicleForm({ ...vehicleForm, centroCustoId: e.target.value })}>
+            <Field
+              label="Centro de Custo"
+              error={vehicleValidation.errorFor('centroCustoId')}
+              help="O Centro de Custo define os limites de pneus e manutenção aplicados a este veículo."
+            >
+              <select
+                name="centroCustoId"
+                data-field="centroCustoId"
+                className="inp"
+                value={vehicleForm.centroCustoId}
+                onBlur={() => vehicleValidation.handleFieldBlur('centroCustoId', vehicleForm)}
+                onChange={(e) => updateVehicleField('centroCustoId', e.target.value)}
+              >
                 <option value="">Sem classificação</option>
                 {(company.centrosCusto || []).filter((centro) => centro.ativo).map((centro) => <option key={centro.id} value={centro.id}>{centro.nome}</option>)}
               </select>
-              <p className="ef-t12 mt-1" style={{ color: 'var(--mute)' }}>O Centro de Custo define os limites de pneus e manutenção aplicados a este veículo.</p>
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Eixos (2 a 6)">
+              <Field label="Eixos (2 a 6)" error={vehicleValidation.errorFor('eixos')}>
                 <input
+                  name="eixos"
+                  data-field="eixos"
                   type="number"
                   min="2"
                   max="6"
                   required
                   className="inp mono"
                   value={vehicleForm.eixos}
-                  onChange={(e) =>
-                    setVehicleForm({ ...vehicleForm, eixos: Number(e.target.value) })
-                  }
+                  onBlur={() => vehicleValidation.handleFieldBlur('eixos', vehicleForm)}
+                  onChange={(e) => updateVehicleField('eixos', e.target.value)}
                 />
               </Field>
-              <Field label="KM atual">
+              <Field label="KM atual" error={vehicleValidation.errorFor('kmAtual')}>
                 <input
+                  name="kmAtual"
+                  data-field="kmAtual"
                   type="number"
                   min="0"
                   className="inp mono"
                   value={vehicleForm.kmAtual}
-                  onChange={(e) => setVehicleForm({ ...vehicleForm, kmAtual: e.target.value })}
+                  onBlur={() => vehicleValidation.handleFieldBlur('kmAtual', vehicleForm)}
+                  onChange={(e) => updateVehicleField('kmAtual', e.target.value)}
                 />
               </Field>
             </div>
             <FormActions
-              onCancel={() => setShowVehicleModal(false)}
+              onCancel={closeVehicleModal}
               label="Salvar veículo"
               disabled={companyLimitReached}
             />
@@ -1921,61 +2549,88 @@ export const GlobalModals: React.FC = () => {
 
       {presentTire && (!liveMode || capabilities.canManageTires) && (
         <Modal open={showTireModal} title={editingTireId ? 'Editar pneu' : 'Cadastrar pneu'} onClose={closeTireModal}>
-          <form onSubmit={editingTireId ? handleUpdateTire : handleCreateTire} className="space-y-3">
+          <form
+            ref={tireValidation.formRef}
+            noValidate
+            onSubmit={editingTireId ? handleUpdateTire : handleCreateTire}
+            className="space-y-3"
+          >
+            <FormErrorBanner message={tireValidation.formError} />
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Nº fogo">
+              <Field label="Nº fogo" error={tireValidation.errorFor('fogo')}>
                 <input
+                  name="fogo"
+                  data-field="fogo"
                   required
                   className="inp mono"
                   placeholder="375"
                   value={tireForm.fogo}
-                  onChange={(e) => setTireForm({ ...tireForm, fogo: e.target.value })}
+                  onBlur={() => tireValidation.handleFieldBlur('fogo', tireForm)}
+                  onChange={(e) => updateTireField('fogo', e.target.value)}
                 />
               </Field>
-              <Field label="Medida">
+              <Field label="Medida" error={tireValidation.errorFor('medida')}>
                 <input
+                  name="medida"
+                  data-field="medida"
                   list="ef-medidas-regras"
                   className="inp mono"
                   value={tireForm.medida}
-                  onChange={(e) => setTireForm({ ...tireForm, medida: e.target.value })}
+                  onBlur={() => tireValidation.handleFieldBlur('medida', tireForm)}
+                  onChange={(e) => updateTireField('medida', e.target.value)}
                 />
               </Field>
             </div>
-            <Field label="Marca / modelo">
+            <Field label="Marca / modelo" error={tireValidation.errorFor('marca')}>
               <input
+                name="marca"
+                data-field="marca"
                 required
                 list="ef-marcas-regras"
                 className="inp"
                 value={tireForm.marca}
-                onChange={(e) => setTireForm({ ...tireForm, marca: e.target.value })}
+                onBlur={() => tireValidation.handleFieldBlur('marca', tireForm)}
+                onChange={(e) => updateTireField('marca', e.target.value)}
               />
             </Field>
             <div className="grid grid-cols-3 gap-3">
-              <Field label="Sulco (mm)">
+              <Field label="Sulco (mm)" error={tireValidation.errorFor('sulcoMm')}>
                 <input
+                  name="sulcoMm"
+                  data-field="sulcoMm"
                   type="number"
                   step="0.1"
                   className="inp mono"
                   value={tireForm.sulcoMm}
-                  onChange={(e) => setTireForm({ ...tireForm, sulcoMm: e.target.value })}
+                  onBlur={() => tireValidation.handleFieldBlur('sulcoMm', tireForm)}
+                  onChange={(e) => updateTireField('sulcoMm', e.target.value)}
                 />
               </Field>
-              <Field label="Recapagens">
+              <Field label="Recapagens" error={tireValidation.errorFor('recapagens')}>
                 <input
+                  name="recapagens"
+                  data-field="recapagens"
                   type="number"
                   min="0"
                   className="inp mono"
                   value={tireForm.recapagens}
-                  onChange={(e) => setTireForm({ ...tireForm, recapagens: e.target.value })}
+                  onBlur={() => tireValidation.handleFieldBlur('recapagens', tireForm)}
+                  onChange={(e) => updateTireField('recapagens', e.target.value)}
                 />
               </Field>
-              <Field label={editingTireId ? 'KM acumulado' : 'KM inicial'}>
+              <Field
+                label={editingTireId ? 'KM acumulado' : 'KM inicial'}
+                error={tireValidation.errorFor('kmInicial')}
+              >
                 <input
+                  name="kmInicial"
+                  data-field="kmInicial"
                   type="number"
                   min="0"
                   className="inp mono"
                   value={tireForm.kmInicial}
-                  onChange={(e) => setTireForm({ ...tireForm, kmInicial: e.target.value })}
+                  onBlur={() => tireValidation.handleFieldBlur('kmInicial', tireForm)}
+                  onChange={(e) => updateTireField('kmInicial', e.target.value)}
                 />
               </Field>
             </div>
@@ -2027,11 +2682,14 @@ export const GlobalModals: React.FC = () => {
                   </div>
                 );
               })()}
-            <Field label="Local no estoque">
+            <Field label="Local no estoque" error={tireValidation.errorFor('localEstoque')}>
               <input
+                name="localEstoque"
+                data-field="localEstoque"
                 className="inp"
                 value={tireForm.localEstoque}
-                onChange={(e) => setTireForm({ ...tireForm, localEstoque: e.target.value })}
+                onBlur={() => tireValidation.handleFieldBlur('localEstoque', tireForm)}
+                onChange={(e) => updateTireField('localEstoque', e.target.value)}
               />
             </Field>
             <FormActions
@@ -2050,17 +2708,21 @@ export const GlobalModals: React.FC = () => {
           onClose={closeMaintenanceModal}
         >
           <form
+            ref={maintValidation.formRef}
+            noValidate
             onSubmit={editingMaintId ? handleUpdateMaintenance : handleCreateMaintenance}
             className="space-y-3"
           >
-            <Field label="Veículo">
+            <FormErrorBanner message={maintValidation.formError} />
+            <Field label="Veículo" error={maintValidation.errorFor('veiculoId')}>
               <select
+                name="veiculoId"
+                data-field="veiculoId"
                 required
                 className="inp"
                 value={maintenanceForm.veiculoId}
-                onChange={(e) =>
-                  setMaintenanceForm({ ...maintenanceForm, veiculoId: e.target.value })
-                }
+                onBlur={() => maintValidation.handleFieldBlur('veiculoId', maintenanceForm)}
+                onChange={(e) => updateMaintField('veiculoId', e.target.value, ['km'])}
               >
                 <option value="">Selecione o veículo...</option>
                 {vehicles.map((v) => (
@@ -2071,25 +2733,23 @@ export const GlobalModals: React.FC = () => {
               </select>
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Nº da O.S. (opcional)">
+              <Field label="Nº da O.S. (opcional)" error={maintValidation.errorFor('osNumero')}>
                 <input
+                  name="osNumero"
+                  data-field="osNumero"
                   className="inp mono"
                   value={maintenanceForm.osNumero}
-                  onChange={(e) =>
-                    setMaintenanceForm({ ...maintenanceForm, osNumero: e.target.value })
-                  }
+                  onChange={(e) => updateMaintField('osNumero', e.target.value)}
                 />
               </Field>
-              <Field label="Tipo">
+              <Field label="Tipo" error={maintValidation.errorFor('tipo')}>
                 <select
+                  name="tipo"
+                  data-field="tipo"
                   className="inp"
                   value={maintenanceForm.tipo}
-                  onChange={(e) =>
-                    setMaintenanceForm({
-                      ...maintenanceForm,
-                      tipo: e.target.value as TipoManutencao,
-                    })
-                  }
+                  onBlur={() => maintValidation.handleFieldBlur('tipo', maintenanceForm)}
+                  onChange={(e) => updateMaintField('tipo', e.target.value as TipoManutencao)}
                 >
                   <option>Preventiva</option>
                   <option>Corretiva</option>
@@ -2102,14 +2762,15 @@ export const GlobalModals: React.FC = () => {
               </Field>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Categoria da manutenção">
+              <Field label="Categoria da manutenção" error={maintValidation.errorFor('categoria')}>
                 <select
+                  name="categoria"
+                  data-field="categoria"
                   required
                   className="inp"
                   value={maintenanceForm.categoria}
-                  onChange={(e) =>
-                    setMaintenanceForm({ ...maintenanceForm, categoria: e.target.value })
-                  }
+                  onBlur={() => maintValidation.handleFieldBlur('categoria', maintenanceForm)}
+                  onChange={(e) => updateMaintField('categoria', e.target.value)}
                 >
                   <option value="">Selecione...</option>
                   {CATEGORIAS_MANUTENCAO.map((c) => (
@@ -2117,129 +2778,194 @@ export const GlobalModals: React.FC = () => {
                       {c}
                     </option>
                   ))}
+                  {maintenanceForm.categoria &&
+                    !(CATEGORIAS_MANUTENCAO as readonly string[]).includes(maintenanceForm.categoria) && (
+                      <option value={maintenanceForm.categoria}>{maintenanceForm.categoria}</option>
+                    )}
                 </select>
               </Field>
-              <Field label="KM do veículo nesta manutenção">
+              <Field
+                label="KM do veículo nesta manutenção"
+                error={maintValidation.errorFor('km')}
+              >
                 <input
+                  name="km"
+                  data-field="km"
                   type="number"
                   min="0"
                   required
                   className="inp mono"
                   value={maintenanceForm.km}
-                  onChange={(e) => setMaintenanceForm({ ...maintenanceForm, km: e.target.value })}
+                  onBlur={() => maintValidation.handleFieldBlur('km', maintenanceForm)}
+                  onChange={(e) => updateMaintField('km', e.target.value)}
                 />
               </Field>
             </div>
             {(() => {
               const vv = vehicles.find((v) => v.id === maintenanceForm.veiculoId);
               if (!vv) return null;
-              const chk =
-                maintenanceForm.km !== ''
-                  ? checkMaintenanceKm(maintenanceForm, editingMaintId)
-                  : null;
-              if (chk && chk.erro)
-                return (
-                  <div
-                    role="alert"
-                    className="ef-t12_5 px-3 py-2 rounded-lg"
-                    style={{ background: 'var(--red-soft)', color: 'var(--red-ink)' }}
-                  >
-                    {chk.erro}
-                  </div>
-                );
               return (
                 <div className="ef-t12_5" style={{ color: 'var(--mute)' }}>
                   Hodômetro atual de {vv.placa}: {formatNumber(vv.kmAtual)} km. O KM informado
-                  atualiza o hodômetro e os pneus montados.
+                  atualiza o hodômetro do veículo.
                 </div>
               );
             })()}
-            <datalist id="ef-pecas">
-              {[
+            {(() => {
+              const selectedVehicle = vehicles.find((v) => v.id === maintenanceForm.veiculoId);
+              const ccRules = selectedVehicle?.centroCustoId
+                ? (company.centrosCusto || []).find((c) => c.id === selectedVehicle.centroCustoId)?.regrasManutencao || []
+                : [];
+              const allRules = [...(company.regrasManutencao || []), ...ccRules];
+              const pecasSugeridas = [
                 ...new Set(
-                  (company.regrasManutencao || [])
+                  allRules
                     .filter(
-                      (r) => !maintenanceForm.categoria || r.categoria === maintenanceForm.categoria
+                      (r) =>
+                        !maintenanceForm.categoria ||
+                        sameMaintenanceCategory(r.categoria, maintenanceForm.categoria)
                     )
                     .map((r) => r.peca)
+                    .filter(Boolean)
                 ),
-              ].map((x) => (
-                <option key={x} value={x} />
-              ))}
-            </datalist>
-            <Field label="Peça / item da preventiva (opcional)">
+              ];
+              return (
+                <datalist id="ef-pecas">
+                  {pecasSugeridas.map((x) => (
+                    <option key={x} value={x} />
+                  ))}
+                </datalist>
+              );
+            })()}
+            <Field
+              label="Peça / serviço da preventiva (opcional)"
+              error={maintValidation.errorFor('peca')}
+            >
               <input
+                name="peca"
+                data-field="peca"
                 list="ef-pecas"
                 className="inp"
-                placeholder="Ex: Pastilhas de freio"
+                placeholder="Ex.: Pastilhas de freio ou Lavagem geral de cabine/chassi"
                 value={maintenanceForm.peca}
-                onChange={(e) => setMaintenanceForm({ ...maintenanceForm, peca: e.target.value })}
+                onChange={(e) => updateMaintField('peca', e.target.value)}
               />
             </Field>
-            <Field label="Descrição do serviço">
+            <Field label="Descrição do serviço" error={maintValidation.errorFor('descricao')}>
               <input
+                name="descricao"
+                data-field="descricao"
                 required
                 className="inp"
                 value={maintenanceForm.descricao}
-                onChange={(e) =>
-                  setMaintenanceForm({ ...maintenanceForm, descricao: e.target.value })
-                }
+                onBlur={() => maintValidation.handleFieldBlur('descricao', maintenanceForm)}
+                onChange={(e) => updateMaintField('descricao', e.target.value)}
               />
             </Field>
-            <Field label="Oficina / fornecedor">
+            <Field label="Oficina / fornecedor" error={maintValidation.errorFor('fornecedor')}>
               <input
+                name="fornecedor"
+                data-field="fornecedor"
                 className="inp"
                 value={maintenanceForm.fornecedor}
-                onChange={(e) =>
-                  setMaintenanceForm({ ...maintenanceForm, fornecedor: e.target.value })
-                }
+                onChange={(e) => updateMaintField('fornecedor', e.target.value)}
               />
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Data">
+              <Field label="Data" error={maintValidation.errorFor('data')}>
                 <input
+                  name="data"
+                  data-field="data"
                   type="date"
                   className="inp"
                   value={maintenanceForm.data}
-                  onChange={(e) => setMaintenanceForm({ ...maintenanceForm, data: e.target.value })}
+                  onBlur={() => maintValidation.handleFieldBlur('data', maintenanceForm)}
+                  onChange={(e) => updateMaintField('data', e.target.value, ['km', 'pgVenc'])}
                 />
               </Field>
-              <Field label="Valor (R$)">
+              <Field label="Valor (R$)" error={maintValidation.errorFor('valor')}>
                 <input
+                  name="valor"
+                  data-field="valor"
                   type="number"
                   step="0.01"
                   required
                   className="inp mono"
                   value={maintenanceForm.valor}
-                  onChange={(e) =>
-                    setMaintenanceForm({ ...maintenanceForm, valor: e.target.value })
-                  }
+                  onBlur={() => maintValidation.handleFieldBlur('valor', maintenanceForm)}
+                  onChange={(e) => updateMaintField('valor', e.target.value)}
                 />
               </Field>
             </div>
             <div className="ef-finopts space-y-3">
                 <label className="ef-check">
-                  <input type="checkbox" checked={maintenanceForm.integrarFinanceiro} onChange={(e) => setMaintenanceForm({ ...maintenanceForm, integrarFinanceiro: e.target.checked })} />
+                  <input
+                    type="checkbox"
+                    checked={maintenanceForm.integrarFinanceiro}
+                    onChange={(e) =>
+                      updateMaintField('integrarFinanceiro', e.target.checked, ['pgParcelas', 'pgVenc'])
+                    }
+                  />
                   <span><b>Integrar com o financeiro</b><span className="block ef-t12_5" style={{ color: 'var(--mute)' }}>Lança esta ordem de serviço na área Financeiro, com parcelas e vencimento.</span></span>
                 </label>
                 {maintenanceForm.integrarFinanceiro && (
                   <div className="grid grid-cols-2 gap-3">
                     <Field label="Condição de pagamento">
-                      <select className="inp" value={maintenanceForm.pgForma} onChange={(e) => setMaintenanceForm({ ...maintenanceForm, pgForma: e.target.value as 'avista' | 'parcelado' })}>
+                      <select
+                        name="pgForma"
+                        data-field="pgForma"
+                        className="inp"
+                        value={maintenanceForm.pgForma}
+                        onChange={(e) =>
+                          updateMaintField('pgForma', e.target.value as 'avista' | 'parcelado', ['pgParcelas'])
+                        }
+                      >
                         <option value="avista">À vista</option><option value="parcelado">Parcelado</option>
                       </select>
                     </Field>
                     <Field label="Meio de pagamento">
-                      <select className="inp" value={maintenanceForm.pgMeio} onChange={(e) => setMaintenanceForm({ ...maintenanceForm, pgMeio: e.target.value })}>
+                      <select
+                        name="pgMeio"
+                        data-field="pgMeio"
+                        className="inp"
+                        value={maintenanceForm.pgMeio}
+                        onChange={(e) => updateMaintField('pgMeio', e.target.value)}
+                      >
                         <option>Boleto</option><option>Pix</option><option>Transferência</option><option>Débito automático</option><option>Cartão</option><option>Dinheiro</option><option>Outro</option>
                       </select>
                     </Field>
-                    <Field label="Quantidade de parcelas">
-                      <input type="number" min="2" max="48" disabled={maintenanceForm.pgForma !== 'parcelado'} className="inp mono" value={maintenanceForm.pgForma === 'parcelado' ? maintenanceForm.pgParcelas : 1} onChange={(e) => setMaintenanceForm({ ...maintenanceForm, pgParcelas: e.target.value })} />
+                    <Field
+                      label="Quantidade de parcelas"
+                      error={maintValidation.errorFor('pgParcelas')}
+                    >
+                      <input
+                        name="pgParcelas"
+                        data-field="pgParcelas"
+                        type="number"
+                        min="2"
+                        max="48"
+                        disabled={maintenanceForm.pgForma !== 'parcelado'}
+                        className="inp mono"
+                        value={maintenanceForm.pgForma === 'parcelado' ? maintenanceForm.pgParcelas : 1}
+                        onBlur={() => maintValidation.handleFieldBlur('pgParcelas', maintenanceForm)}
+                        onChange={(e) => updateMaintField('pgParcelas', e.target.value)}
+                      />
                     </Field>
                     <div className="col-span-2">
-                      <Field label={maintenanceForm.pgForma === 'parcelado' ? 'Vencimento da 1ª parcela' : 'Vencimento'}>
-                        <input type="date" required className="inp" value={maintenanceForm.pgVenc || maintenanceForm.data} onChange={(e) => setMaintenanceForm({ ...maintenanceForm, pgVenc: e.target.value })} />
+                      <Field
+                        label={maintenanceForm.pgForma === 'parcelado' ? 'Vencimento da 1ª parcela' : 'Vencimento'}
+                        error={maintValidation.errorFor('pgVenc')}
+                      >
+                        <input
+                          name="pgVenc"
+                          data-field="pgVenc"
+                          type="date"
+                          required
+                          className="inp"
+                          value={maintenanceForm.pgVenc || maintenanceForm.data}
+                          onBlur={() => maintValidation.handleFieldBlur('pgVenc', maintenanceForm)}
+                          onChange={(e) => updateMaintField('pgVenc', e.target.value)}
+                        />
                       </Field>
                     </div>
                   </div>
@@ -2259,13 +2985,26 @@ export const GlobalModals: React.FC = () => {
           title={editingFuelId ? 'Editar abastecimento' : 'Lançar abastecimento'}
           onClose={closeFuelModal}
         >
-          <form onSubmit={editingFuelId ? handleUpdateFuel : handleCreateFuel} className="space-y-3">
-            <Field label="Veículo abastecido">
+          <form
+            ref={fuelValidation.formRef}
+            noValidate
+            onSubmit={editingFuelId ? handleUpdateFuel : handleCreateFuel}
+            className="space-y-3"
+          >
+            <FormErrorBanner message={fuelValidation.formError} />
+            <Field label="Veículo abastecido" error={fuelValidation.errorFor('veiculoId')}>
               <select
+                name="veiculoId"
+                data-field="veiculoId"
                 required
                 className="inp"
                 value={fuelForm.veiculoId}
-                onChange={(e) => setFuelForm({ ...fuelForm, veiculoId: e.target.value, viagemId: '' })}
+                onBlur={() => fuelValidation.handleFieldBlur('veiculoId', fuelForm)}
+                onChange={(e) => {
+                  const next = { ...fuelForm, veiculoId: e.target.value, viagemId: '' };
+                  setFuelForm(next);
+                  fuelValidation.handleFieldChange('veiculoId', next, ['km', 'viagemId']);
+                }}
               >
                 <option value="">Selecione o veículo...</option>
                 {vehicles.map((v) => (
@@ -2276,12 +3015,22 @@ export const GlobalModals: React.FC = () => {
               </select>
             </Field>
             {(
-              <Field label="Viagem (opcional)">
+              <Field
+                label="Viagem (opcional)"
+                error={fuelValidation.errorFor('viagemId')}
+                help={
+                  fuelForm.viagemId
+                    ? 'O valor total será lançado como despesa de abastecimento desta viagem.'
+                    : 'Sem viagem, o abastecimento é salvo normalmente no histórico do veículo.'
+                }
+              >
                 <select
+                  name="viagemId"
+                  data-field="viagemId"
                   className="inp"
                   disabled={!fuelForm.veiculoId}
                   value={fuelForm.viagemId}
-                  onChange={(e) => setFuelForm({ ...fuelForm, viagemId: e.target.value })}
+                  onChange={(e) => updateFuelField('viagemId', e.target.value, ['km'])}
                 >
                   <option value="">Sem viagem — abastecimento avulso</option>
                   {trips
@@ -2294,21 +3043,16 @@ export const GlobalModals: React.FC = () => {
                       </option>
                     ))}
                 </select>
-                <span className="block ef-t12 mt-1" style={{ color: 'var(--mute)' }}>
-                  {fuelForm.viagemId
-                    ? 'O valor total será lançado como despesa de abastecimento desta viagem.'
-                    : 'Sem viagem, o abastecimento é salvo normalmente no histórico do veículo.'}
-                </span>
               </Field>
             )}
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Combustível">
+              <Field label="Combustível" error={fuelValidation.errorFor('tipo')}>
                 <select
+                  name="tipo"
+                  data-field="tipo"
                   className="inp"
                   value={fuelForm.tipo}
-                  onChange={(e) =>
-                    setFuelForm({ ...fuelForm, tipo: e.target.value as TipoCombustivel })
-                  }
+                  onChange={(e) => updateFuelField('tipo', e.target.value as TipoCombustivel)}
                 >
                   {TIPOS_COMBUSTIVEL.map((t) => (
                     <option key={t} value={t}>
@@ -2317,37 +3061,46 @@ export const GlobalModals: React.FC = () => {
                   ))}
                 </select>
               </Field>
-              <Field label="Data do abastecimento">
+              <Field label="Data do abastecimento" error={fuelValidation.errorFor('data')}>
                 <input
+                  name="data"
+                  data-field="data"
                   type="date"
                   required
                   className="inp"
                   value={fuelForm.data}
-                  onChange={(e) => setFuelForm({ ...fuelForm, data: e.target.value })}
+                  onBlur={() => fuelValidation.handleFieldBlur('data', fuelForm)}
+                  onChange={(e) => updateFuelField('data', e.target.value, ['km'])}
                 />
               </Field>
             </div>
             <div className="grid grid-cols-3 gap-3">
-              <Field label="Litros">
+              <Field label="Litros" error={fuelValidation.errorFor('litros')}>
                 <input
+                  name="litros"
+                  data-field="litros"
                   type="number"
                   min="0"
                   step="0.01"
                   required
                   className="inp mono"
                   value={fuelForm.litros}
-                  onChange={(e) => setFuelForm({ ...fuelForm, litros: e.target.value })}
+                  onBlur={() => fuelValidation.handleFieldBlur('litros', fuelForm)}
+                  onChange={(e) => updateFuelField('litros', e.target.value)}
                 />
               </Field>
-              <Field label="Valor unitário (R$/L)">
+              <Field label="Valor unitário (R$/L)" error={fuelValidation.errorFor('valorUnit')}>
                 <input
+                  name="valorUnit"
+                  data-field="valorUnit"
                   type="number"
                   min="0"
                   step="0.001"
                   required
                   className="inp mono"
                   value={fuelForm.valorUnit}
-                  onChange={(e) => setFuelForm({ ...fuelForm, valorUnit: e.target.value })}
+                  onBlur={() => fuelValidation.handleFieldBlur('valorUnit', fuelForm)}
+                  onChange={(e) => updateFuelField('valorUnit', e.target.value)}
                 />
               </Field>
               <Field label="Valor total (R$)">
@@ -2366,30 +3119,22 @@ export const GlobalModals: React.FC = () => {
                 />
               </Field>
             </div>
-            <Field label="KM do veículo neste abastecimento">
+            <Field label="KM do veículo neste abastecimento" error={fuelValidation.errorFor('km')}>
               <input
+                name="km"
+                data-field="km"
                 type="number"
                 min="0"
                 required
                 className="inp mono"
                 value={fuelForm.km}
-                onChange={(e) => setFuelForm({ ...fuelForm, km: e.target.value })}
+                onBlur={() => fuelValidation.handleFieldBlur('km', fuelForm)}
+                onChange={(e) => updateFuelField('km', e.target.value)}
               />
             </Field>
             {(() => {
               const vv = vehicles.find((v) => v.id === fuelForm.veiculoId);
               if (!vv) return null;
-              const chk = fuelForm.km !== '' ? checkFuelKm(fuelForm, editingFuelId) : null;
-              if (chk && chk.erro)
-                return (
-                  <div
-                    role="alert"
-                    className="ef-t12_5 px-3 py-2 rounded-lg"
-                    style={{ background: 'var(--red-soft)', color: 'var(--red-ink)' }}
-                  >
-                    {chk.erro}
-                  </div>
-                );
               const comb = fuelings
                 .filter(
                   (f) =>
@@ -2422,11 +3167,13 @@ export const GlobalModals: React.FC = () => {
                 </div>
               );
             })()}
-            <Field label="Fornecedor (posto)">
+            <Field label="Fornecedor (posto)" error={fuelValidation.errorFor('fornecedor')}>
               <input
+                name="fornecedor"
+                data-field="fornecedor"
                 className="inp"
                 value={fuelForm.fornecedor}
-                onChange={(e) => setFuelForm({ ...fuelForm, fornecedor: e.target.value })}
+                onChange={(e) => updateFuelField('fornecedor', e.target.value)}
               />
             </Field>
             <FormActions
@@ -2452,7 +3199,13 @@ export const GlobalModals: React.FC = () => {
           }
           onClose={closeFineModal}
         >
-          <form onSubmit={editingFineId ? handleUpdateFine : handleCreateFine} className="space-y-3">
+          <form
+            ref={fineValidation.formRef}
+            noValidate
+            onSubmit={editingFineId ? handleUpdateFine : handleCreateFine}
+            className="space-y-3"
+          >
+            <FormErrorBanner message={fineValidation.formError} />
             {!editingFineId && (
               <div>
                 <span className="lbl">Tipo de lançamento</span>
@@ -2460,14 +3213,20 @@ export const GlobalModals: React.FC = () => {
                   <button
                     type="button"
                     className={fineForm.tipoLancamento === 'Multa' ? 'on' : ''}
-                    onClick={() => setFineForm({ ...emptyFine(), tipoLancamento: 'Multa', veiculoId: fineForm.veiculoId })}
+                    onClick={() => {
+                      fineValidation.resetValidation();
+                      setFineForm({ ...emptyFine(), tipoLancamento: 'Multa', veiculoId: fineForm.veiculoId });
+                    }}
                   >
                     Multa
                   </button>
                   <button
                     type="button"
                     className={fineForm.tipoLancamento === 'NIC' ? 'on' : ''}
-                    onClick={() => setFineForm({ ...emptyFine(), tipoLancamento: 'NIC' })}
+                    onClick={() => {
+                      fineValidation.resetValidation();
+                      setFineForm({ ...emptyFine(), tipoLancamento: 'NIC' });
+                    }}
                   >
                     NIC (vincular a uma multa)
                   </button>
@@ -2492,8 +3251,13 @@ export const GlobalModals: React.FC = () => {
                 .slice(0, 6);
               return (
                 <div className="space-y-2">
-                  <Field label="Multa original (busque pelo ID, AIT ou placa)">
+                  <Field
+                    label="Multa original (busque pelo ID, AIT ou placa)"
+                    error={fineValidation.errorFor('multaOrigemId')}
+                  >
                     <input
+                      name="multaOrigemId"
+                      data-field="multaOrigemId"
                       className="inp"
                       placeholder="Ex.: MUL-2026-0001, AIT ou placa"
                       disabled={!!editingFineId}
@@ -2522,8 +3286,8 @@ export const GlobalModals: React.FC = () => {
                                 background: on ? 'var(--teal-wash)' : 'transparent',
                                 borderBottom: '1px solid var(--line2)',
                               }}
-                              onClick={() =>
-                                setFineForm({
+                              onClick={() => {
+                                const next = {
                                   ...fineForm,
                                   multaOrigemId: m.id,
                                   veiculoId: m.veiculoId,
@@ -2532,8 +3296,14 @@ export const GlobalModals: React.FC = () => {
                                   valor:
                                     fineForm.valor ||
                                     String(Math.round((m.valorOriginal ?? m.valor) * NIC_MULTIPLICADOR * 100) / 100),
-                                })
-                              }
+                                };
+                                setFineForm(next);
+                                fineValidation.handleFieldChange('multaOrigemId', next, [
+                                  'veiculoId',
+                                  'motivo',
+                                  'valor',
+                                ]);
+                              }}
                             >
                               <span className="min-w-0">
                                 <span className="mono font-bold ef-t13">{m.codigo || m.id}</span>{' '}
@@ -2557,13 +3327,16 @@ export const GlobalModals: React.FC = () => {
                 </div>
               );
             })()}
-            <Field label="Veículo">
+            <Field label="Veículo" error={fineValidation.errorFor('veiculoId')}>
               <select
+                name="veiculoId"
+                data-field="veiculoId"
                 required
                 className="inp"
                 disabled={fineForm.tipoLancamento === 'NIC'}
                 value={fineForm.veiculoId}
-                onChange={(e) => setFineForm({ ...fineForm, veiculoId: e.target.value })}
+                onBlur={() => fineValidation.handleFieldBlur('veiculoId', fineForm)}
+                onChange={(e) => updateFineField('veiculoId', e.target.value)}
               >
                 <option value="">Selecione o veículo...</option>
                 {vehicles.map((v) => (
@@ -2574,20 +3347,22 @@ export const GlobalModals: React.FC = () => {
               </select>
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Nº do AIT (opcional)">
+              <Field label="Nº do AIT (opcional)" error={fineValidation.errorFor('ait')}>
                 <input
+                  name="ait"
+                  data-field="ait"
                   className="inp mono"
                   value={fineForm.ait}
-                  onChange={(e) => setFineForm({ ...fineForm, ait: e.target.value })}
+                  onChange={(e) => updateFineField('ait', e.target.value)}
                 />
               </Field>
-              <Field label="Status">
+              <Field label="Status" error={fineValidation.errorFor('status')}>
                 <select
+                  name="status"
+                  data-field="status"
                   className="inp"
                   value={fineForm.status}
-                  onChange={(e) =>
-                    setFineForm({ ...fineForm, status: e.target.value as StatusMulta })
-                  }
+                  onChange={(e) => updateFineField('status', e.target.value as StatusMulta)}
                 >
                   <option>Pendente</option>
                   <option>Paga</option>
@@ -2595,12 +3370,15 @@ export const GlobalModals: React.FC = () => {
                 </select>
               </Field>
             </div>
-            <Field label="Motivo da infração">
+            <Field label="Motivo da infração" error={fineValidation.errorFor('motivo')}>
               <input
+                name="motivo"
+                data-field="motivo"
                 required
                 className="inp"
                 value={fineForm.motivo}
-                onChange={(e) => setFineForm({ ...fineForm, motivo: e.target.value })}
+                onBlur={() => fineValidation.handleFieldBlur('motivo', fineForm)}
+                onChange={(e) => updateFineField('motivo', e.target.value)}
               />
             </Field>
             {fineForm.tipoLancamento !== 'NIC' && (
@@ -2610,14 +3388,14 @@ export const GlobalModals: React.FC = () => {
                 <button
                   type="button"
                   className={fineForm.identificado ? 'on' : ''}
-                  onClick={() => setFineForm({ ...fineForm, identificado: true })}
+                  onClick={() => updateFineField('identificado', true, ['motorista', 'pontos'])}
                 >
                   Motorista identificado
                 </button>
                 <button
                   type="button"
                   className={!fineForm.identificado ? 'on' : ''}
-                  onClick={() => setFineForm({ ...fineForm, identificado: false })}
+                  onClick={() => updateFineField('identificado', false, ['motorista', 'pontos'])}
                 >
                   Não identificado
                 </button>
@@ -2625,32 +3403,41 @@ export const GlobalModals: React.FC = () => {
             </div>
             )}
             {fineForm.identificado && fineForm.tipoLancamento !== 'NIC' && (
-              <Field label="Motorista">
+              <Field label="Motorista" error={fineValidation.errorFor('motorista')}>
                 <input
+                  name="motorista"
+                  data-field="motorista"
                   required
                   className="inp"
                   value={fineForm.motorista}
-                  onChange={(e) => setFineForm({ ...fineForm, motorista: e.target.value })}
+                  onBlur={() => fineValidation.handleFieldBlur('motorista', fineForm)}
+                  onChange={(e) => updateFineField('motorista', e.target.value)}
                 />
               </Field>
             )}
             <div className="grid grid-cols-3 gap-3">
-              <Field label="Data">
+              <Field label="Data" error={fineValidation.errorFor('data')}>
                 <input
+                  name="data"
+                  data-field="data"
                   type="date"
                   className="inp"
                   value={fineForm.data}
-                  onChange={(e) => setFineForm({ ...fineForm, data: e.target.value })}
+                  onBlur={() => fineValidation.handleFieldBlur('data', fineForm)}
+                  onChange={(e) => updateFineField('data', e.target.value, ['pgVenc'])}
                 />
               </Field>
-              <Field label="Pontos">
+              <Field label="Pontos" error={fineValidation.errorFor('pontos')}>
                 <input
+                  name="pontos"
+                  data-field="pontos"
                   type="number"
                   min="0"
                   disabled={!fineForm.identificado || fineForm.tipoLancamento === 'NIC'}
                   className="inp mono"
                   value={fineForm.identificado && fineForm.tipoLancamento !== 'NIC' ? fineForm.pontos : 0}
-                  onChange={(e) => setFineForm({ ...fineForm, pontos: Number(e.target.value) })}
+                  onBlur={() => fineValidation.handleFieldBlur('pontos', fineForm)}
+                  onChange={(e) => updateFineField('pontos', e.target.value)}
                 />
               </Field>
               <Field
@@ -2661,14 +3448,18 @@ export const GlobalModals: React.FC = () => {
                     ? 'Valor (R$)'
                     : 'Valor da multa original (R$)'
                 }
+                error={fineValidation.errorFor('valor')}
               >
                 <input
+                  name="valor"
+                  data-field="valor"
                   type="number"
                   step="0.01"
                   required
                   className="inp mono"
                   value={fineForm.valor}
-                  onChange={(e) => setFineForm({ ...fineForm, valor: e.target.value })}
+                  onBlur={() => fineValidation.handleFieldBlur('valor', fineForm)}
+                  onChange={(e) => updateFineField('valor', e.target.value)}
                 />
               </Field>
             </div>
@@ -2686,27 +3477,73 @@ export const GlobalModals: React.FC = () => {
             )}
             <div className="ef-finopts space-y-3">
                 <label className="ef-check">
-                  <input type="checkbox" checked={fineForm.integrarFinanceiro} onChange={(e) => setFineForm({ ...fineForm, integrarFinanceiro: e.target.checked })} />
+                  <input
+                    type="checkbox"
+                    checked={fineForm.integrarFinanceiro}
+                    onChange={(e) =>
+                      updateFineField('integrarFinanceiro', e.target.checked, ['pgParcelas', 'pgVenc'])
+                    }
+                  />
                   <span><b>Integrar com o financeiro</b><span className="block ef-t12_5" style={{ color: 'var(--mute)' }}>Lança esta multa na área Financeiro, com parcelas e vencimento.</span></span>
                 </label>
                 {fineForm.integrarFinanceiro && (
                   <div className="grid grid-cols-2 gap-3">
                     <Field label="Condição de pagamento">
-                      <select className="inp" value={fineForm.pgForma} onChange={(e) => setFineForm({ ...fineForm, pgForma: e.target.value as 'avista' | 'parcelado' })}>
+                      <select
+                        name="pgForma"
+                        data-field="pgForma"
+                        className="inp"
+                        value={fineForm.pgForma}
+                        onChange={(e) =>
+                          updateFineField('pgForma', e.target.value as 'avista' | 'parcelado', ['pgParcelas'])
+                        }
+                      >
                         <option value="avista">À vista</option><option value="parcelado">Parcelado</option>
                       </select>
                     </Field>
                     <Field label="Meio de pagamento">
-                      <select className="inp" value={fineForm.pgMeio} onChange={(e) => setFineForm({ ...fineForm, pgMeio: e.target.value })}>
+                      <select
+                        name="pgMeio"
+                        data-field="pgMeio"
+                        className="inp"
+                        value={fineForm.pgMeio}
+                        onChange={(e) => updateFineField('pgMeio', e.target.value)}
+                      >
                         <option>Boleto</option><option>Pix</option><option>Transferência</option><option>Débito automático</option><option>Cartão</option><option>Dinheiro</option><option>Outro</option>
                       </select>
                     </Field>
-                    <Field label="Quantidade de parcelas">
-                      <input type="number" min="2" max="48" disabled={fineForm.pgForma !== 'parcelado'} className="inp mono" value={fineForm.pgForma === 'parcelado' ? fineForm.pgParcelas : 1} onChange={(e) => setFineForm({ ...fineForm, pgParcelas: e.target.value })} />
+                    <Field
+                      label="Quantidade de parcelas"
+                      error={fineValidation.errorFor('pgParcelas')}
+                    >
+                      <input
+                        name="pgParcelas"
+                        data-field="pgParcelas"
+                        type="number"
+                        min="2"
+                        max="48"
+                        disabled={fineForm.pgForma !== 'parcelado'}
+                        className="inp mono"
+                        value={fineForm.pgForma === 'parcelado' ? fineForm.pgParcelas : 1}
+                        onBlur={() => fineValidation.handleFieldBlur('pgParcelas', fineForm)}
+                        onChange={(e) => updateFineField('pgParcelas', e.target.value)}
+                      />
                     </Field>
                     <div className="col-span-2">
-                      <Field label={fineForm.pgForma === 'parcelado' ? 'Vencimento da 1ª parcela' : 'Vencimento'}>
-                        <input type="date" required className="inp" value={fineForm.pgVenc || fineForm.data} onChange={(e) => setFineForm({ ...fineForm, pgVenc: e.target.value })} />
+                      <Field
+                        label={fineForm.pgForma === 'parcelado' ? 'Vencimento da 1ª parcela' : 'Vencimento'}
+                        error={fineValidation.errorFor('pgVenc')}
+                      >
+                        <input
+                          name="pgVenc"
+                          data-field="pgVenc"
+                          type="date"
+                          required
+                          className="inp"
+                          value={fineForm.pgVenc || fineForm.data}
+                          onBlur={() => fineValidation.handleFieldBlur('pgVenc', fineForm)}
+                          onChange={(e) => updateFineField('pgVenc', e.target.value)}
+                        />
                       </Field>
                     </div>
                   </div>

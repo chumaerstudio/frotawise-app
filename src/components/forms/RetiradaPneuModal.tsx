@@ -2,7 +2,9 @@
 
 import React, { useState } from 'react';
 import { MotivoRetiradaPneu, PayloadRetiradaPneu, Pneu } from '@/types/frotawise';
-import { Button, InputField, ModalCorporativo } from '@/components/ui';
+import { Button, Field, FormErrorBanner, ModalCorporativo } from '@/components/ui';
+import { useFormValidation } from '@/hooks/useFormValidation';
+import { validateDecimal, validateInteger } from '@/lib/validation';
 
 interface RetiradaPneuModalProps {
   aberto: boolean;
@@ -28,22 +30,54 @@ export const RetiradaPneuModal: React.FC<RetiradaPneuModalProps> = ({
   );
   const [enviando, setEnviando] = useState<boolean>(false);
 
+  const validation = useFormValidation<{ odometroKm: string; sulcoMm: string; fornecedor: string }>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const odoErr = validateInteger(draft.odometroKm, {
+        required: true,
+        min: 0,
+        label: 'Odômetro do veículo',
+        requiredMessage: 'Informe o odômetro do veículo.',
+      });
+      if (odoErr) errs.odometroKm = odoErr;
+      const sulcoErr = validateDecimal(draft.sulcoMm, {
+        required: true,
+        min: 0,
+        max: 999,
+        label: 'Sulco medido',
+        requiredMessage: 'Informe o sulco medido (mm).',
+      });
+      if (sulcoErr) errs.sulcoMm = sulcoErr;
+      return errs;
+    },
+    { fieldOrder: ['odometroKm', 'sulcoMm', 'fornecedor'] }
+  );
+
   if (!pneuSelecionado) return null;
+
+  const currentValues = { odometroKm, sulcoMm, fornecedor };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!validation.validateAll(currentValues)) return;
     setEnviando(true);
-    await aoConfirmarRetirada({
-      pneuId: pneuSelecionado.id,
-      veiculoId: pneuSelecionado.veiculoId || pneuSelecionado.veiculoPlaca || 'FROTA-PADRAO',
-      odometroRetiradaKm: Number(odometroKm),
-      sulcoMedidoMm: Number(sulcoMm),
-      motivo,
-      fornecedorDestino: fornecedor,
-      observacoesTecnicas: observacoes,
-    });
-    setEnviando(false);
-    aoFechar();
+    try {
+      await aoConfirmarRetirada({
+        pneuId: pneuSelecionado.id,
+        veiculoId: pneuSelecionado.veiculoId || pneuSelecionado.veiculoPlaca || 'FROTA-PADRAO',
+        odometroRetiradaKm: Number(odometroKm),
+        sulcoMedidoMm: Number(sulcoMm),
+        motivo,
+        fornecedorDestino: fornecedor,
+        observacoesTecnicas: observacoes,
+      });
+      validation.resetValidation();
+      aoFechar();
+    } catch (err) {
+      validation.applyServerError(err);
+    } finally {
+      setEnviando(false);
+    }
   };
 
   return (
@@ -55,58 +89,82 @@ export const RetiradaPneuModal: React.FC<RetiradaPneuModalProps> = ({
         pneuSelecionado.posicaoEixo || 'N/A'
       }`}
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form ref={validation.formRef} noValidate onSubmit={handleSubmit} className="space-y-4">
+        <FormErrorBanner message={validation.formError} />
         <div className="grid grid-cols-2 gap-4">
-          <InputField
-            label="Odômetro do Veículo (KM)"
-            type="number"
-            required
-            value={odometroKm}
-            onChange={(e) => setOdometroKm(e.target.value)}
-          />
-          <InputField
-            label="Sulco Medido (mm)"
-            type="number"
-            step="0.1"
-            required
-            value={sulcoMm}
-            onChange={(e) => setSulcoMm(e.target.value)}
-          />
+          <Field label="Odômetro do Veículo (KM)" error={validation.errorFor('odometroKm')}>
+            <input
+              name="odometroKm"
+              data-field="odometroKm"
+              className="inp mono"
+              type="number"
+              min="0"
+              required
+              value={odometroKm}
+              onChange={(e) => {
+                setOdometroKm(e.target.value);
+                validation.handleFieldChange('odometroKm', { ...currentValues, odometroKm: e.target.value });
+              }}
+              onBlur={() => validation.handleFieldBlur('odometroKm', currentValues)}
+            />
+          </Field>
+          <Field label="Sulco Medido (mm)" error={validation.errorFor('sulcoMm')}>
+            <input
+              name="sulcoMm"
+              data-field="sulcoMm"
+              className="inp mono"
+              type="number"
+              min="0"
+              max="999"
+              step="0.1"
+              required
+              value={sulcoMm}
+              onChange={(e) => {
+                setSulcoMm(e.target.value);
+                validation.handleFieldChange('sulcoMm', { ...currentValues, sulcoMm: e.target.value });
+              }}
+              onBlur={() => validation.handleFieldBlur('sulcoMm', currentValues)}
+            />
+          </Field>
         </div>
 
-        <div className="flex flex-col space-y-1.5">
-          <label className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-            Motivo Técnico da Retirada
-          </label>
+        <Field label="Motivo Técnico da Retirada">
           <select
+            name="motivo"
+            data-field="motivo"
             value={motivo}
             onChange={(e) => setMotivo(e.target.value as MotivoRetiradaPneu)}
-            className="px-3.5 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+            className="inp"
           >
             <option value="ENVIO_REMOLD">Envio para Recapagem (Remold Programado)</option>
             <option value="RODIZIO">Rodízio Preventivo entre Eixos</option>
             <option value="FURO_REPARO">Vulcanização / Reparo de Furo</option>
             <option value="DESCARTE_SUCATA">Condenação de Carcaça (Sucata)</option>
           </select>
-        </div>
+        </Field>
 
-        <InputField
-          label="Fornecedor / Oficina Destino"
-          value={fornecedor}
-          onChange={(e) => setFornecedor(e.target.value)}
-        />
+        <Field label="Fornecedor / Oficina Destino" error={validation.errorFor('fornecedor')}>
+          <input
+            name="fornecedor"
+            data-field="fornecedor"
+            className="inp"
+            value={fornecedor}
+            onChange={(e) => {
+              setFornecedor(e.target.value);
+              validation.handleFieldChange('fornecedor', { ...currentValues, fornecedor: e.target.value });
+            }}
+            onBlur={() => validation.handleFieldBlur('fornecedor', currentValues)}
+          />
+        </Field>
 
-        <div className="flex flex-col space-y-1.5">
-          <label className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-            Laudo / Observações do Borracheiro
-          </label>
+        <Field label="Laudo / Observações do Borracheiro">
           <textarea
             rows={3}
             value={observacoes}
             onChange={(e) => setObservacoes(e.target.value)}
-            className="px-3.5 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+            className="inp"
           />
-        </div>
+        </Field>
 
         <div className="flex justify-end space-x-3 pt-3 border-t border-slate-200">
           <Button type="button" variant="outline" onClick={aoFechar}>

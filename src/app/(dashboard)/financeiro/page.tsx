@@ -42,10 +42,18 @@ import {
   Empty,
   Field,
   FormActions,
+  FormErrorBanner,
   Kpi,
   Modal,
   SectionHead,
 } from '@/components/ui';
+import { useFormValidation } from '@/hooks/useFormValidation';
+import {
+  validateDecimal,
+  validateOptionalMaxLength,
+  validatePaymentPlanFields,
+  validateRequiredText,
+} from '@/lib/validation';
 import type { ContaPagar, PagamentoPlano, TipoFinanceiro } from '@/types/frotawise';
 import { totalItensViagem, totalDespesasViagem } from '@/services/viagensService';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
@@ -123,6 +131,67 @@ export default function FinanceiroPage() {
   const [confirmPayment, setConfirmPayment] = useState<ItemFinanceiro | null>(null);
   const [detailPayment, setDetailPayment] = useState<ItemFinanceiro | null>(null);
   const handledPayment = useRef('');
+
+  const payEditValidation = useFormValidation<typeof payForm>(
+    (draft) => {
+      const pg = validatePaymentPlanFields({
+        integrarFinanceiro: true,
+        pgForma: draft.forma,
+        pgParcelas: draft.parcelas,
+        pgVenc: draft.vencimento,
+      });
+      const errs: Record<string, string> = {};
+      if (pg.pgParcelas) errs.parcelas = pg.pgParcelas;
+      if (pg.pgVenc) errs.vencimento = pg.pgVenc;
+      return errs;
+    },
+    { fieldOrder: ['forma', 'meioPagamento', 'parcelas', 'vencimento'] }
+  );
+
+  const contaValidation = useFormValidation<ReturnType<typeof EMPTY_CONTA>>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const descErr = validateRequiredText(draft.descricao, 'Informe a descrição da conta.', {
+        maxLength: 255,
+        label: 'Descrição da conta',
+      });
+      if (descErr) errs.descricao = descErr;
+      const fornErr = validateOptionalMaxLength(draft.fornecedor, 255, 'Fornecedor');
+      if (fornErr) errs.fornecedor = fornErr;
+      const valErr = validateDecimal(draft.valor, {
+        required: true,
+        gt: 0,
+        label: 'Valor total',
+        requiredMessage: 'Informe um valor maior que zero.',
+      });
+      if (valErr) errs.valor = valErr;
+      const pgErrs = validatePaymentPlanFields({
+        integrarFinanceiro: true,
+        pgForma: draft.forma,
+        pgParcelas: draft.parcelas,
+        pgVenc: draft.vencimento,
+      });
+      if (pgErrs.pgParcelas) errs.parcelas = pgErrs.pgParcelas;
+      if (pgErrs.pgVenc) errs.vencimento = pgErrs.pgVenc;
+      return errs;
+    },
+    {
+      fieldOrder: ['tipo', 'veiculoId', 'descricao', 'fornecedor', 'valor', 'forma', 'meioPagamento', 'parcelas', 'vencimento'],
+    }
+  );
+
+  const closePayEdit = () => {
+    setPayEdit(null);
+    payEditValidation.resetValidation();
+  };
+
+  const closeContaModal = () => {
+    if (savingConta) return;
+    setContaAberta(false);
+    setEditingContaId(null);
+    setContaForm(EMPTY_CONTA());
+    contaValidation.resetValidation();
+  };
 
   const finItems = useMemo(
     () => buildPayables({ fuelings, maintenances, fines, tires, vehicles, pagamentos, contas, custosFixos }),
@@ -223,6 +292,7 @@ export default function FinanceiroPage() {
 
   const openPayEdit = (item: ItemFinanceiro) => {
     const current = planOf(item);
+    payEditValidation.resetValidation();
     setPayEdit({
       origem: item.origem,
       origemId: item.origemId,
@@ -239,6 +309,7 @@ export default function FinanceiroPage() {
   };
 
   const openContaModal = (id?: string) => {
+    contaValidation.resetValidation();
     if (!id) {
       setEditingContaId(null);
       setContaCreateKey(crypto.randomUUID());
@@ -266,14 +337,13 @@ export default function FinanceiroPage() {
 
   const saveConta = async (event: React.FormEvent) => {
     event.preventDefault();
-    const valor = Number(contaForm.valor);
-    if (!contaForm.descricao.trim() || !(valor > 0) || !contaForm.vencimento) return;
-    const parcelado = contaForm.forma === 'parcelado';
-    const parcelas = parcelado ? Math.round(Number(contaForm.parcelas)) : 1;
-    if (parcelado && !(parcelas >= 2 && parcelas <= 48)) {
-      showToast('Informe de 2 a 48 parcelas.', 'error');
+    if (!contaValidation.validateAll(contaForm)) {
+      showToast('Corrija os campos destacados antes de salvar a conta.', 'error');
       return;
     }
+    const valor = Number(contaForm.valor);
+    const parcelado = contaForm.forma === 'parcelado';
+    const parcelas = parcelado ? Math.round(Number(contaForm.parcelas)) : 1;
 
     const dados = {
       tipo: contaForm.tipo,
@@ -319,12 +389,25 @@ export default function FinanceiroPage() {
         setContaAberta(false);
         setEditingContaId(null);
         setContaForm(EMPTY_CONTA());
+        contaValidation.resetValidation();
       } catch (err) {
         // A primeira requisição pode ter sido confirmada. Nunca orientar um novo
         // cadastro indiscriminado: o ID é mantido para uma tentativa segura.
-        if (planoConfirmado) showToast('Conta e plano salvos, mas a atualização da tela falhou. Recarregue a página.', 'error');
-        else if (contaConfirmada) showToast('A conta foi salva, porém o plano falhou: ' + api39Error(err), 'error');
-        else showToast(api39Error(err), 'error');
+        if (planoConfirmado) {
+          const msg = 'Conta e plano salvos, mas a atualização da tela falhou. Recarregue a página.';
+          contaValidation.setFormError(msg);
+          showToast(msg, 'error');
+        } else if (contaConfirmada) {
+          const applied = contaValidation.applyServerError(err);
+          const msg = 'A conta foi salva, porém o plano falhou: ' + api39Error(err);
+          if (!applied.formError && Object.keys(applied.fieldErrors).length === 0) {
+            contaValidation.setFormError(msg);
+          }
+          showToast(msg, 'error');
+        } else {
+          contaValidation.applyServerError(err);
+          showToast(api39Error(err), 'error');
+        }
       } finally {
         setSavingConta(false);
       }
@@ -349,6 +432,7 @@ export default function FinanceiroPage() {
     setContaAberta(false);
     setEditingContaId(null);
     setContaForm(EMPTY_CONTA());
+    contaValidation.resetValidation();
   };
 
   const deleteConta = (id: string) => {
@@ -364,20 +448,24 @@ export default function FinanceiroPage() {
 
   const savePayEdit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!payEdit || !payForm.vencimento) return;
-    const parcelado = payForm.forma === 'parcelado';
-    const parcelas = parcelado ? Math.round(Number(payForm.parcelas)) : 1;
-    if (parcelado && !(parcelas >= 2 && parcelas <= 48)) {
-      showToast('Informe de 2 a 48 parcelas.', 'error');
+    if (!payEdit) return;
+    if (!payEditValidation.validateAll(payForm)) {
+      showToast('Corrija os campos destacados antes de salvar o plano.', 'error');
       return;
     }
+    const parcelado = payForm.forma === 'parcelado';
+    const parcelas = parcelado ? Math.round(Number(payForm.parcelas)) : 1;
     const current = pagamentos.find((p) => p.origem === payEdit.origem && p.origemId === payEdit.origemId);
     if (liveMode) {
       void runLiveMutation('put', '/financeiro/pagamentos', planPayload({
         origem: payEdit.origem, origemId: payEdit.origemId,
         forma: parcelado ? 'parcelado' : 'avista', meioPagamento: payForm.meioPagamento || 'Boleto', parcelas, vencimento: payForm.vencimento,
         pagas: Object.fromEntries(Object.entries(current?.pagas || {}).filter(([index]) => Number(index) < parcelas)),
-      }), 'Plano atualizado.').then((ok) => { if (ok) setPayEdit(null); });
+      }), 'Plano atualizado.', undefined, undefined, {
+        onError: (err) => {
+          payEditValidation.applyServerError(err);
+        },
+      }).then((ok) => { if (ok) closePayEdit(); });
       return;
     }
     upsertPlan(payEdit.origem, payEdit.origemId, {
@@ -387,7 +475,7 @@ export default function FinanceiroPage() {
       vencimento: payForm.vencimento,
       pagas: Object.fromEntries(Object.entries(current?.pagas || {}).filter(([index]) => Number(index) < parcelas)),
     });
-    setPayEdit(null);
+    closePayEdit();
     showToast('Pagamento atualizado!');
   };
 
@@ -663,27 +751,79 @@ export default function FinanceiroPage() {
       {confirmPayment && <ConfirmDialog title="Confirmar pagamento?" description={`Registrar ${formatCurrency(confirmPayment.valor)} como pago para “${confirmPayment.descricao}”? A data da baixa será a de hoje.`} variant="primary" confirmLabel="Confirmar pagamento" onCancel={closePayment} onConfirm={() => payItem(confirmPayment)} />}
 
       {payEdit && (
-        <Modal title="Editar plano de pagamento" onClose={() => setPayEdit(null)} wide>
-          <form onSubmit={savePayEdit} className="space-y-3">
+        <Modal title="Editar plano de pagamento" onClose={closePayEdit} wide>
+          <form ref={payEditValidation.formRef} noValidate onSubmit={savePayEdit} className="space-y-3">
+            <FormErrorBanner message={payEditValidation.formError} />
             <div className="flex flex-wrap items-center gap-2"><Chip tone={TONE[payEdit.tipo]}>{payEdit.tipo}</Chip><b>{payEdit.descricao}</b></div>
             <div className="ef-t13" style={{ color: 'var(--mute)' }}>Valor total: <b className="mono">{formatCurrency(payEdit.total)}</b></div>
             <div className="grid grid-cols-3 gap-3">
-              <Field label="Condição de pagamento">
-                <select className="inp" value={payForm.forma} onChange={(e) => setPayForm({ ...payForm, forma: e.target.value as 'avista' | 'parcelado' })}>
+              <Field label="Condição de pagamento" error={payEditValidation.errorFor('forma')}>
+                <select
+                  name="forma"
+                  data-field="forma"
+                  className="inp"
+                  value={payForm.forma}
+                  onChange={(e) => {
+                    const next = { ...payForm, forma: e.target.value as 'avista' | 'parcelado' };
+                    setPayForm(next);
+                    payEditValidation.handleFieldChange('forma', next, ['parcelas']);
+                  }}
+                >
                   <option value="avista">À vista</option><option value="parcelado">Parcelado</option>
                 </select>
               </Field>
-              <Field label="Meio de pagamento">
-                <select className="inp" value={payForm.meioPagamento} onChange={(e) => setPayForm({ ...payForm, meioPagamento: e.target.value })}>
+              <Field label="Meio de pagamento" error={payEditValidation.errorFor('meioPagamento')}>
+                <select
+                  name="meioPagamento"
+                  data-field="meioPagamento"
+                  className="inp"
+                  value={payForm.meioPagamento}
+                  onChange={(e) => {
+                    const next = { ...payForm, meioPagamento: e.target.value };
+                    setPayForm(next);
+                    payEditValidation.handleFieldChange('meioPagamento', next);
+                  }}
+                >
                   <option>Boleto</option><option>Pix</option><option>Transferência</option><option>Débito automático</option><option>Cartão</option><option>Dinheiro</option><option>Outro</option>
                 </select>
               </Field>
-              <Field label="Quantidade de parcelas">
-                <input type="number" min="2" max="48" disabled={payForm.forma !== 'parcelado'} className="inp mono" value={payForm.forma === 'parcelado' ? payForm.parcelas : 1} onChange={(e) => setPayForm({ ...payForm, parcelas: e.target.value })} />
+              <Field label="Quantidade de parcelas" error={payEditValidation.errorFor('parcelas')}>
+                <input
+                  name="parcelas"
+                  data-field="parcelas"
+                  type="number"
+                  min="2"
+                  max="48"
+                  disabled={payForm.forma !== 'parcelado'}
+                  className="inp mono"
+                  value={payForm.forma === 'parcelado' ? payForm.parcelas : 1}
+                  onBlur={() => payEditValidation.handleFieldBlur('parcelas', payForm)}
+                  onChange={(e) => {
+                    const next = { ...payForm, parcelas: e.target.value };
+                    setPayForm(next);
+                    payEditValidation.handleFieldChange('parcelas', next);
+                  }}
+                />
               </Field>
             </div>
-            <Field label={payForm.forma === 'parcelado' ? 'Vencimento da 1ª parcela' : 'Vencimento'}>
-              <input type="date" required className="inp" value={payForm.vencimento} onChange={(e) => setPayForm({ ...payForm, vencimento: e.target.value })} />
+            <Field
+              label={payForm.forma === 'parcelado' ? 'Vencimento da 1ª parcela' : 'Vencimento'}
+              error={payEditValidation.errorFor('vencimento')}
+            >
+              <input
+                name="vencimento"
+                data-field="vencimento"
+                type="date"
+                required
+                className="inp"
+                value={payForm.vencimento}
+                onBlur={() => payEditValidation.handleFieldBlur('vencimento', payForm)}
+                onChange={(e) => {
+                  const next = { ...payForm, vencimento: e.target.value };
+                  setPayForm(next);
+                  payEditValidation.handleFieldChange('vencimento', next);
+                }}
+              />
             </Field>
             {payForm.vencimento && Number(payEdit.total) > 0 && (
               <div className="rounded-lg p-3 ef-t12_5 space-y-1" style={{ background: 'var(--card2)', color: 'var(--ink2)' }}>
@@ -692,35 +832,163 @@ export default function FinanceiroPage() {
                 ))}
               </div>
             )}
-            <FormActions onCancel={() => setPayEdit(null)} label="Salvar plano" v="primary" />
+            <FormActions onCancel={closePayEdit} label="Salvar plano" v="primary" />
           </form>
         </Modal>
       )}
 
       {contaAberta && (
-        <Modal title={editingContaId ? 'Editar conta a pagar' : 'Lançar conta a pagar'} onClose={() => { if (savingConta) return; setContaAberta(false); setEditingContaId(null); setContaForm(EMPTY_CONTA()); }} wide>
-          <form onSubmit={saveConta} className="space-y-3"><fieldset disabled={savingConta} className="space-y-3">
-            <Field label="Categoria">
-              <select className="inp" value={contaForm.tipo} onChange={(e) => setContaForm({ ...contaForm, tipo: e.target.value as TipoFinanceiro })}>
+        <Modal title={editingContaId ? 'Editar conta a pagar' : 'Lançar conta a pagar'} onClose={closeContaModal} wide>
+          <form ref={contaValidation.formRef} noValidate onSubmit={saveConta} className="space-y-3"><fieldset disabled={savingConta} className="space-y-3">
+            <FormErrorBanner message={contaValidation.formError} />
+            <Field label="Categoria" error={contaValidation.errorFor('tipo')}>
+              <select
+                name="tipo"
+                data-field="tipo"
+                className="inp"
+                value={contaForm.tipo}
+                onChange={(e) => {
+                  const next = { ...contaForm, tipo: e.target.value as TipoFinanceiro };
+                  setContaForm(next);
+                  contaValidation.handleFieldChange('tipo', next);
+                }}
+              >
                 {TIPOS_FINANCEIRO.filter((tipo) => tipo !== 'Custo Fixo').map((tipo) => <option key={tipo} value={tipo}>{tipo}</option>)}
               </select>
             </Field>
-            <Field label="Veículo (opcional)">
-              <select className="inp" value={contaForm.veiculoId} onChange={(e) => setContaForm({ ...contaForm, veiculoId: e.target.value })}>
+            <Field label="Veículo (opcional)" error={contaValidation.errorFor('veiculoId')}>
+              <select
+                name="veiculoId"
+                data-field="veiculoId"
+                className="inp"
+                value={contaForm.veiculoId}
+                onChange={(e) => {
+                  const next = { ...contaForm, veiculoId: e.target.value };
+                  setContaForm(next);
+                  contaValidation.handleFieldChange('veiculoId', next);
+                }}
+              >
                 <option value="">Sem vínculo com veículo</option>
                 {vehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicle.placa} — {vehicle.modelo}</option>)}
               </select>
             </Field>
-            <Field label="Descrição da conta"><input required className="inp" value={contaForm.descricao} onChange={(e) => setContaForm({ ...contaForm, descricao: e.target.value })} /></Field>
-            <Field label="Fornecedor / favorecido (opcional)"><input className="inp" value={contaForm.fornecedor} onChange={(e) => setContaForm({ ...contaForm, fornecedor: e.target.value })} /></Field>
+            <Field label="Descrição da conta" error={contaValidation.errorFor('descricao')}>
+              <input
+                name="descricao"
+                data-field="descricao"
+                required
+                className="inp"
+                value={contaForm.descricao}
+                onBlur={() => contaValidation.handleFieldBlur('descricao', contaForm)}
+                onChange={(e) => {
+                  const next = { ...contaForm, descricao: e.target.value };
+                  setContaForm(next);
+                  contaValidation.handleFieldChange('descricao', next);
+                }}
+              />
+            </Field>
+            <Field label="Fornecedor / favorecido (opcional)" error={contaValidation.errorFor('fornecedor')}>
+              <input
+                name="fornecedor"
+                data-field="fornecedor"
+                className="inp"
+                value={contaForm.fornecedor}
+                onBlur={() => contaValidation.handleFieldBlur('fornecedor', contaForm)}
+                onChange={(e) => {
+                  const next = { ...contaForm, fornecedor: e.target.value };
+                  setContaForm(next);
+                  contaValidation.handleFieldChange('fornecedor', next);
+                }}
+              />
+            </Field>
             <div className="grid grid-cols-3 gap-3">
-              <Field label="Valor total (R$)"><input type="number" min="0.01" step="0.01" required className="inp mono" value={contaForm.valor} onChange={(e) => setContaForm({ ...contaForm, valor: e.target.value })} /></Field>
-              <Field label="Condição"><select className="inp" value={contaForm.forma} onChange={(e) => setContaForm({ ...contaForm, forma: e.target.value as 'avista' | 'parcelado' })}><option value="avista">À vista</option><option value="parcelado">Parcelado</option></select></Field>
-              <Field label="Meio de pagamento"><select className="inp" value={contaForm.meioPagamento} onChange={(e) => setContaForm({ ...contaForm, meioPagamento: e.target.value })}><option>Boleto</option><option>Pix</option><option>Transferência</option><option>Débito automático</option><option>Cartão</option><option>Dinheiro</option><option>Outro</option></select></Field>
+              <Field label="Valor total (R$)" error={contaValidation.errorFor('valor')}>
+                <input
+                  name="valor"
+                  data-field="valor"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  required
+                  className="inp mono"
+                  value={contaForm.valor}
+                  onBlur={() => contaValidation.handleFieldBlur('valor', contaForm)}
+                  onChange={(e) => {
+                    const next = { ...contaForm, valor: e.target.value };
+                    setContaForm(next);
+                    contaValidation.handleFieldChange('valor', next);
+                  }}
+                />
+              </Field>
+              <Field label="Condição" error={contaValidation.errorFor('forma')}>
+                <select
+                  name="forma"
+                  data-field="forma"
+                  className="inp"
+                  value={contaForm.forma}
+                  onChange={(e) => {
+                    const next = { ...contaForm, forma: e.target.value as 'avista' | 'parcelado' };
+                    setContaForm(next);
+                    contaValidation.handleFieldChange('forma', next, ['parcelas']);
+                  }}
+                >
+                  <option value="avista">À vista</option><option value="parcelado">Parcelado</option>
+                </select>
+              </Field>
+              <Field label="Meio de pagamento" error={contaValidation.errorFor('meioPagamento')}>
+                <select
+                  name="meioPagamento"
+                  data-field="meioPagamento"
+                  className="inp"
+                  value={contaForm.meioPagamento}
+                  onChange={(e) => {
+                    const next = { ...contaForm, meioPagamento: e.target.value };
+                    setContaForm(next);
+                    contaValidation.handleFieldChange('meioPagamento', next);
+                  }}
+                >
+                  <option>Boleto</option><option>Pix</option><option>Transferência</option><option>Débito automático</option><option>Cartão</option><option>Dinheiro</option><option>Outro</option>
+                </select>
+              </Field>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Quantidade de parcelas"><input type="number" min="2" max="48" disabled={contaForm.forma !== 'parcelado'} className="inp mono" value={contaForm.forma === 'parcelado' ? contaForm.parcelas : 1} onChange={(e) => setContaForm({ ...contaForm, parcelas: e.target.value })} /></Field>
-              <Field label={contaForm.forma === 'parcelado' ? 'Vencimento da 1ª parcela' : 'Vencimento'}><input type="date" required className="inp" value={contaForm.vencimento} onChange={(e) => setContaForm({ ...contaForm, vencimento: e.target.value })} /></Field>
+              <Field label="Quantidade de parcelas" error={contaValidation.errorFor('parcelas')}>
+                <input
+                  name="parcelas"
+                  data-field="parcelas"
+                  type="number"
+                  min="2"
+                  max="48"
+                  disabled={contaForm.forma !== 'parcelado'}
+                  className="inp mono"
+                  value={contaForm.forma === 'parcelado' ? contaForm.parcelas : 1}
+                  onBlur={() => contaValidation.handleFieldBlur('parcelas', contaForm)}
+                  onChange={(e) => {
+                    const next = { ...contaForm, parcelas: e.target.value };
+                    setContaForm(next);
+                    contaValidation.handleFieldChange('parcelas', next);
+                  }}
+                />
+              </Field>
+              <Field
+                label={contaForm.forma === 'parcelado' ? 'Vencimento da 1ª parcela' : 'Vencimento'}
+                error={contaValidation.errorFor('vencimento')}
+              >
+                <input
+                  name="vencimento"
+                  data-field="vencimento"
+                  type="date"
+                  required
+                  className="inp"
+                  value={contaForm.vencimento}
+                  onBlur={() => contaValidation.handleFieldBlur('vencimento', contaForm)}
+                  onChange={(e) => {
+                    const next = { ...contaForm, vencimento: e.target.value };
+                    setContaForm(next);
+                    contaValidation.handleFieldChange('vencimento', next);
+                  }}
+                />
+              </Field>
             </div>
             {contaForm.vencimento && Number(contaForm.valor) > 0 && (
               <div className="rounded-lg p-3 ef-t12_5 space-y-1" style={{ background: 'var(--card2)', color: 'var(--ink2)' }}>
@@ -729,7 +997,7 @@ export default function FinanceiroPage() {
                 ))}
               </div>
             )}
-            <FormActions loading={savingConta} onCancel={() => { if (savingConta) return; setContaAberta(false); setEditingContaId(null); setContaForm(EMPTY_CONTA()); }} label={editingContaId ? 'Salvar alterações' : 'Salvar conta'} v="primary" />
+            <FormActions loading={savingConta} onCancel={closeContaModal} label={editingContaId ? 'Salvar alterações' : 'Salvar conta'} v="primary" />
           </fieldset></form>
         </Modal>
       )}

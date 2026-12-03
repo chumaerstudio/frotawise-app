@@ -6,7 +6,9 @@ import { useAuth } from '@/hooks/useAuth';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { httpClient } from '@/lib/http/client';
 import { friendlyError } from '@/lib/errors';
-import { Btn, Field, PageSkeleton } from '@/components/ui';
+import { Btn, Field, FormErrorBanner, PageSkeleton } from '@/components/ui';
+import { useFormValidation } from '@/hooks/useFormValidation';
+import { validatePassword, validateRequiredText } from '@/lib/validation';
 
 export default function MinhaContaPage() {
   const { usuario, carregando } = useAuth();
@@ -16,6 +18,28 @@ export default function MinhaContaPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable');
+
+  const passwordValidation = useFormValidation<{
+    oldPassword: string;
+    newPassword: string;
+    confirmPassword: string;
+  }>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const oldErr = validateRequiredText(draft.oldPassword, 'Informe sua senha atual.');
+      if (oldErr) errs.oldPassword = oldErr;
+      const newErr = validatePassword(draft.newPassword, 12, 'Nova senha');
+      if (newErr) errs.newPassword = newErr;
+      if (!draft.confirmPassword) {
+        errs.confirmPassword = 'Confirme a nova senha.';
+      } else if (draft.newPassword !== draft.confirmPassword) {
+        errs.confirmPassword = 'A confirmação da senha não corresponde à nova senha.';
+      }
+      return errs;
+    },
+    { fieldOrder: ['oldPassword', 'newPassword', 'confirmPassword'] }
+  );
+
   useEffect(() => {
     try { setDensity(localStorage.getItem('frotawise-density') === 'compact' ? 'compact' : 'comfortable'); } catch { /* Preferência opcional. */ }
   }, []);
@@ -26,14 +50,22 @@ export default function MinhaContaPage() {
   };
   const changePassword = async (e: FormEvent) => {
     e.preventDefault();
-    if (newPassword !== confirmPassword) { showToast('A confirmação da senha não corresponde à nova senha.', 'error'); return; }
+    const values = { oldPassword, newPassword, confirmPassword };
+    if (!passwordValidation.validateAll(values)) {
+      showToast('Corrija os campos destacados antes de alterar sua senha.', 'error');
+      return;
+    }
     setBusy(true);
     try {
       await httpClient.post('/auth/change-password', { oldPassword, newPassword });
       setOldPassword(''); setNewPassword(''); setConfirmPassword('');
+      passwordValidation.resetValidation();
       showToast('Senha alterada. Entre novamente com sua nova senha.');
       window.location.href = '/login';
-    } catch (error) { showToast(friendlyError(error), 'error'); }
+    } catch (error) {
+      passwordValidation.applyServerError(error);
+      showToast(friendlyError(error), 'error');
+    }
     finally { setBusy(false); }
   };
   if (carregando) return <PageSkeleton label="Carregando minha conta…" />;
@@ -53,10 +85,62 @@ export default function MinhaContaPage() {
       </section>
       <section className="card p-6 space-y-4">
         <div><h3 className="ef-t17 font-semibold flex items-center gap-2"><KeyRound size={18}/> Segurança da conta</h3><p className="ef-t13 mt-1" style={{color:'var(--mute)'}}>Depois de alterar a senha, você precisará entrar novamente.</p></div>
-        <form onSubmit={changePassword} className="space-y-4">
-          <Field label="Senha atual"><input className="inp" type="password" autoComplete="current-password" value={oldPassword} onChange={e => setOldPassword(e.target.value)} required /></Field>
-          <Field label="Nova senha"><input className="inp" type="password" autoComplete="new-password" minLength={12} value={newPassword} onChange={e => setNewPassword(e.target.value)} required /><span className="ef-field-help">Use pelo menos 12 caracteres.</span></Field>
-          <Field label="Confirmar nova senha"><input className="inp" type="password" autoComplete="new-password" minLength={12} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} required /></Field>
+        <form ref={passwordValidation.formRef} noValidate onSubmit={changePassword} className="space-y-4">
+          <FormErrorBanner message={passwordValidation.formError} />
+          <Field label="Senha atual" error={passwordValidation.errorFor('oldPassword')}>
+            <input
+              name="oldPassword"
+              data-field="oldPassword"
+              className="inp"
+              type="password"
+              autoComplete="current-password"
+              value={oldPassword}
+              onBlur={() => passwordValidation.handleFieldBlur('oldPassword', { oldPassword, newPassword, confirmPassword })}
+              onChange={(e) => {
+                setOldPassword(e.target.value);
+                passwordValidation.handleFieldChange('oldPassword', { oldPassword: e.target.value, newPassword, confirmPassword });
+              }}
+              required
+            />
+          </Field>
+          <Field
+            label="Nova senha"
+            error={passwordValidation.errorFor('newPassword')}
+            help="Use pelo menos 12 caracteres."
+          >
+            <input
+              name="newPassword"
+              data-field="newPassword"
+              className="inp"
+              type="password"
+              autoComplete="new-password"
+              minLength={12}
+              value={newPassword}
+              onBlur={() => passwordValidation.handleFieldBlur('newPassword', { oldPassword, newPassword, confirmPassword })}
+              onChange={(e) => {
+                setNewPassword(e.target.value);
+                passwordValidation.handleFieldChange('newPassword', { oldPassword, newPassword: e.target.value, confirmPassword }, ['confirmPassword']);
+              }}
+              required
+            />
+          </Field>
+          <Field label="Confirmar nova senha" error={passwordValidation.errorFor('confirmPassword')}>
+            <input
+              name="confirmPassword"
+              data-field="confirmPassword"
+              className="inp"
+              type="password"
+              autoComplete="new-password"
+              minLength={12}
+              value={confirmPassword}
+              onBlur={() => passwordValidation.handleFieldBlur('confirmPassword', { oldPassword, newPassword, confirmPassword })}
+              onChange={(e) => {
+                setConfirmPassword(e.target.value);
+                passwordValidation.handleFieldChange('confirmPassword', { oldPassword, newPassword, confirmPassword: e.target.value });
+              }}
+              required
+            />
+          </Field>
           <Btn v="primary" type="submit" loading={busy} loadingLabel="Alterando senha…">Alterar minha senha</Btn>
         </form>
       </section>

@@ -7,9 +7,6 @@ import { friendlyError } from '@/lib/errors';
 import type { ContaPagar, CustoFixo, PagamentoPlano, Viagem } from '@/types/frotawise';
 
 export function api39Error(error: unknown): string {
-  const e = error as { response?: { status?: number; data?: { detail?: unknown } }; message?: string };
-  const detail = e?.response?.data?.detail;
-  if (Array.isArray(detail)) return detail.map((v) => typeof v?.msg === 'string' && !/api|backend|postgres|supabase|token|sql/i.test(v.msg) ? v.msg : 'Verifique os dados informados.').join('; ');
   return friendlyError(error, 'Não foi possível confirmar a operação. Atualize os dados antes de tentar novamente.');
 }
 

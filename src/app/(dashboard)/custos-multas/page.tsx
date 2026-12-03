@@ -5,7 +5,13 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Wrench, FileWarning, Plus, Calendar, Eye, Pencil, Trash2 } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { useAuth } from '@/hooks/useAuth';
-import { formatCurrency, formatNumber } from '@/services/api';
+import {
+  CATEGORIAS_MANUTENCAO,
+  formatCurrency,
+  formatMaintenanceCategory,
+  formatNumber,
+  sameMaintenanceCategory,
+} from '@/services/api';
 import { Btn, Chip, Empty, Modal, Plate, PlateFilter } from '@/components/ui';
 import { getMultaStatusTone } from '@/services/statusTones';
 import { ehNic, multaOriginalDaNic, nicsDaMulta, normPlaca } from '@/services/multasService';
@@ -51,8 +57,9 @@ export default function CustosMultasPage() {
   const [newCostKey, setNewCostKey] = useState('');
   const hoje = localToday();
   const mesAtual = hoje.slice(0, 7);
-  // Filtros por placa (um por aba), independentes entre si.
+  // Filtros por placa e categoria (um por aba), independentes entre si.
   const [maintPlate, setMaintPlate] = useState('');
+  const [maintCategory, setMaintCategory] = useState('');
   const [finePlate, setFinePlate] = useState('');
   const [detailFineId, setDetailFineId] = useState<string | null>(null);
 
@@ -63,10 +70,30 @@ export default function CustosMultasPage() {
     return !q || normPlaca(plateOf(veiculoId)).includes(q);
   };
 
+  const maintCategoryOptions = useMemo(() => {
+    const extras: string[] = [];
+    for (const m of maintenances) {
+      const cat = formatMaintenanceCategory(m.categoria);
+      if (
+        cat &&
+        !(CATEGORIAS_MANUTENCAO as readonly string[]).some((c) => sameMaintenanceCategory(c, cat)) &&
+        !extras.some((c) => sameMaintenanceCategory(c, cat))
+      ) {
+        extras.push(cat);
+      }
+    }
+    return [...CATEGORIAS_MANUTENCAO, ...extras];
+  }, [maintenances]);
+
   const visibleMaint = useMemo(
-    () => maintenances.filter((m) => matchPlate(m.veiculoId, maintPlate)),
+    () =>
+      maintenances.filter(
+        (m) =>
+          matchPlate(m.veiculoId, maintPlate) &&
+          (!maintCategory || sameMaintenanceCategory(m.categoria, maintCategory))
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [maintenances, maintPlate, vehicles]
+    [maintenances, maintPlate, maintCategory, vehicles]
   );
   const visibleFines = useMemo(
     () => fines.filter((f) => matchPlate(f.veiculoId, finePlate)),
@@ -101,12 +128,20 @@ export default function CustosMultasPage() {
     if (plan?.pagas?.[0]) return { label: 'Pago', tone: 'teal' as const, venc };
     return venc < hoje ? { label: 'Vencido', tone: 'red' as const, venc } : { label: 'A vencer', tone: 'blue' as const, venc };
   };
-  const saveFixed = (c: CustoFixo) => {
+  const saveFixed = (c: CustoFixo, onServerError?: (err: unknown) => void) => {
     const exists = custosFixos.some((x) => x.id === c.id);
     if (liveMode) {
-      void runLiveMutation(exists ? 'put' : 'post', exists ? `/custos-fixos/${c.id}` : '/custos-fixos',
-        costPayload(c), exists ? 'Custo fixo atualizado.' : 'Custo fixo cadastrado.', !exists, newCostKey)
-        .then((ok) => { if (ok) setFixedModal(null); });
+      void runLiveMutation(
+        exists ? 'put' : 'post',
+        exists ? `/custos-fixos/${c.id}` : '/custos-fixos',
+        costPayload(c),
+        exists ? 'Custo fixo atualizado.' : 'Custo fixo cadastrado.',
+        !exists,
+        newCostKey,
+        onServerError ? { onError: onServerError } : undefined
+      ).then((ok) => {
+        if (ok) setFixedModal(null);
+      });
       return;
     }
     setCustosFixos((p) => (exists ? p.map((x) => (x.id === c.id ? c : x)) : [c, ...p]));
@@ -174,13 +209,30 @@ export default function CustosMultasPage() {
 
       <div className="flex flex-wrap items-center gap-3">
         {expenseSubTab === 'maintenances' ? (
-          <PlateFilter id="plate-maint" value={maintPlate} onChange={setMaintPlate} plates={plates} />
+          <>
+            <PlateFilter id="plate-maint" value={maintPlate} onChange={setMaintPlate} plates={plates} />
+            <select
+              aria-label="Filtrar manutenções por categoria"
+              className="inp"
+              style={{ width: 'auto', minWidth: 200 }}
+              value={maintCategory}
+              onChange={(e) => setMaintCategory(e.target.value)}
+            >
+              <option value="">Todas as categorias</option>
+              {maintCategoryOptions.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </>
         ) : expenseSubTab === 'fines' ? (
           <PlateFilter id="plate-fines" value={finePlate} onChange={setFinePlate} plates={plates} />
         ) : (
           <PlateFilter id="plate-fixed" value={fixedPlate} onChange={setFixedPlate} plates={plates} />
         )}
-        {expenseSubTab !== 'fixed' && (expenseSubTab === 'maintenances' ? maintPlate : finePlate).trim() && (
+        {expenseSubTab !== 'fixed' &&
+          (expenseSubTab === 'maintenances' ? Boolean(maintPlate.trim() || maintCategory) : Boolean(finePlate.trim())) && (
           <>
             <span className="ef-t13" style={{ color: 'var(--mute)' }}>
               {expenseSubTab === 'maintenances'
@@ -189,7 +241,14 @@ export default function CustosMultasPage() {
             </span>
             <Btn
               sm
-              onClick={() => (expenseSubTab === 'maintenances' ? setMaintPlate('') : setFinePlate(''))}
+              onClick={() => {
+                if (expenseSubTab === 'maintenances') {
+                  setMaintPlate('');
+                  setMaintCategory('');
+                } else {
+                  setFinePlate('');
+                }
+              }}
             >
               Limpar filtro
             </Btn>
@@ -281,11 +340,15 @@ export default function CustosMultasPage() {
           visibleMaint.length === 0 ? (
             <Empty
               icon={Wrench}
-              title={maintenances.length === 0 ? 'Nenhuma manutenção lançada' : 'Nenhuma manutenção para esta placa'}
+              title={
+                maintenances.length === 0
+                  ? 'Nenhuma manutenção lançada'
+                  : 'Nenhuma manutenção encontrada com os filtros atuais'
+              }
               text={
                 maintenances.length === 0
                   ? 'Registre a primeira ordem de serviço da frota.'
-                  : 'Ajuste ou limpe o filtro de placa para ver os demais registros.'
+                  : 'Ajuste ou limpe o filtro de placa/categoria para ver os demais registros.'
               }
             />
           ) : (
@@ -329,7 +392,7 @@ export default function CustosMultasPage() {
                           </Chip>
                           {m.categoria && (
                             <div className="ef-t12 mt-1" style={{ color: 'var(--mute)' }}>
-                              {m.categoria}
+                              {formatMaintenanceCategory(m.categoria)}
                               {m.peca ? ` · ${m.peca}` : ''}
                             </div>
                           )}

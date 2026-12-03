@@ -6,9 +6,18 @@ import { Truck, Disc, ChevronRight, Search } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { useAuth } from '@/hooks/useAuth';
 import { formatCurrency, formatNumber } from '@/services/api';
-import { Btn, Chip, Empty, Field, Modal, Plate, SectionHead } from '@/components/ui';
+import { Btn, Chip, Empty, Field, FormErrorBanner, Modal, Plate, SectionHead } from '@/components/ui';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
+import { useFormValidation } from '@/hooks/useFormValidation';
+import {
+  validateChassi,
+  validateEixos,
+  validatePlaca,
+  validateRenavam,
+  validateRequiredText,
+  validateUf,
+} from '@/lib/validation';
 
 export default function VeiculosPage() {
   const router = useRouter();
@@ -29,8 +38,80 @@ export default function VeiculosPage() {
   const companyLimitReached = companyVehicleLimit !== null && companyVehicleCount >= companyVehicleLimit;
   const canEdit = !liveMode || capabilities.canManageVehicles;
   const canDelete = !liveMode || capabilities.canManageVehicles;
-  const [editing,setEditing] = useState<(typeof vehicles)[number] | null>(null);
+  type VehicleEditDraft = {
+    id: string;
+    placa: string;
+    uf: string;
+    modelo: string;
+    categoria: string;
+    eixos: string;
+    status: (typeof vehicles)[number]['status'];
+    renavam: string;
+    chassi: string;
+    centroCustoId: string;
+    originalCentroCustoId: string;
+  };
+  const [editing, setEditing] = useState<VehicleEditDraft | null>(null);
   const [deleting, setDeleting] = useState<(typeof vehicles)[number] | null>(null);
+
+  const editValidation = useFormValidation<VehicleEditDraft>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const placaErr = validatePlaca(draft.placa);
+      if (placaErr) errs.placa = placaErr;
+      const ufErr = validateUf(draft.uf, true);
+      if (ufErr) errs.uf = ufErr;
+      const modeloErr = validateRequiredText(draft.modelo, 'Informe o modelo do veículo.');
+      if (modeloErr) errs.modelo = modeloErr;
+      const catErr = validateRequiredText(draft.categoria, 'Informe a categoria do veículo.');
+      if (catErr) errs.categoria = catErr;
+      const eixosErr = validateEixos(draft.eixos);
+      if (eixosErr) errs.eixos = eixosErr;
+      const renavamErr = validateRenavam(draft.renavam);
+      if (renavamErr) errs.renavam = renavamErr;
+      const chassiErr = validateChassi(draft.chassi);
+      if (chassiErr) errs.chassi = chassiErr;
+      if (draft.centroCustoId) {
+        const cc = (company.centrosCusto || []).find((c) => c.id === draft.centroCustoId);
+        if (!cc) {
+          errs.centroCustoId = 'Selecione um Centro de Custo válido.';
+        } else if (!cc.ativo && draft.centroCustoId !== draft.originalCentroCustoId) {
+          errs.centroCustoId = 'Não é permitido associar veículo a um Centro de Custo inativo.';
+        }
+      }
+      return errs;
+    },
+    {
+      fieldOrder: ['placa', 'uf', 'modelo', 'categoria', 'eixos', 'status', 'renavam', 'chassi', 'centroCustoId'],
+    }
+  );
+
+  const openEditVehicle = (v: (typeof vehicles)[number]) => {
+    editValidation.resetValidation();
+    setEditing({
+      id: v.id,
+      placa: v.placa,
+      uf: v.uf || 'MG',
+      modelo: v.modelo,
+      categoria: v.categoria,
+      eixos: String(v.eixos),
+      status: v.status,
+      renavam: v.renavam || '',
+      chassi: v.chassi || '',
+      centroCustoId: v.centroCustoId || '',
+      originalCentroCustoId: v.centroCustoId || '',
+    });
+  };
+  const closeEditVehicle = () => {
+    setEditing(null);
+    editValidation.resetValidation();
+  };
+  const updateEditField = <K extends keyof VehicleEditDraft>(field: K, value: VehicleEditDraft[K]) => {
+    if (!editing) return;
+    const next = { ...editing, [field]: value };
+    setEditing(next);
+    editValidation.handleFieldChange(String(field), next);
+  };
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('todos');
   const [page, setPage] = useState(0);
@@ -42,37 +123,151 @@ export default function VeiculosPage() {
   const visible = filtered.slice(currentPage * 12, currentPage * 12 + 12);
   const resetPage = () => setPage(0);
   const saveVehicle = async (e: React.FormEvent) => {
-    e.preventDefault(); if (!editing) return;
-    const ok = await runLiveMutation('patch', `/veiculos/${editing.id}`, {
-      placa: editing.placa, uf: editing.uf, modelo: editing.modelo,
-      categoria: editing.categoria, eixos: editing.eixos, status: editing.status,
-      renavam: editing.renavam?.trim() ? editing.renavam.trim() : null,
-      chassi: editing.chassi?.trim() ? editing.chassi.trim() : null,
-      centroCustoId: editing.centroCustoId || null,
-      // O hodômetro não é alterado em uma edição administrativa simples.
-    }, 'Veículo atualizado.');
-    if (ok) setEditing(null);
+    e.preventDefault();
+    if (!editing) return;
+    if (!editValidation.validateAll(editing)) return;
+    const ok = await runLiveMutation(
+      'patch',
+      `/veiculos/${editing.id}`,
+      {
+        placa: editing.placa.trim().toUpperCase(),
+        uf: editing.uf.trim().toUpperCase(),
+        modelo: editing.modelo.trim(),
+        categoria: editing.categoria.trim(),
+        eixos: Number(editing.eixos),
+        status: editing.status,
+        renavam: editing.renavam.trim() ? editing.renavam.trim() : null,
+        chassi: editing.chassi.trim() ? editing.chassi.trim() : null,
+        centroCustoId: editing.centroCustoId || null,
+        // O hodômetro não é alterado em uma edição administrativa simples.
+      },
+      'Veículo atualizado.',
+      false,
+      undefined,
+      {
+        onError: (err) => {
+          editValidation.applyServerError(err);
+        },
+      }
+    );
+    if (ok) closeEditVehicle();
   };
   return (
     <div className="space-y-4">
-      {liveMode && editing && <Modal title={`Editar veículo ${editing.placa}`} onClose={() => setEditing(null)} wide><form className="space-y-4" onSubmit={saveVehicle}>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {(['placa','uf','modelo','categoria'] as const).map(k=><Field key={k} label={{placa:'Placa',uf:'UF',modelo:'Modelo',categoria:'Categoria'}[k]}>
-            <input className="inp" list={k === 'categoria' ? 'frotawise-categorias-veiculo-edit' : undefined} value={editing[k]} onChange={e=>setEditing({...editing,[k]:e.target.value})} required/></Field>)}
-          <datalist id="frotawise-categorias-veiculo-edit">
-            <option value="Carreta" /><option value="Cavalo Mecânico" /><option value="Caminhão Toco" />
-            <option value="Caminhão Truck" /><option value="Bitruck" />
-          </datalist>
-          <Field label="Quantidade de eixos"><input type="number" className="inp" value={editing.eixos} min="2" max="6" onChange={e=>setEditing({...editing,eixos:Number(e.target.value)})}/></Field>
-          <Field label="Situação"><select className="inp" value={editing.status} onChange={e=>setEditing({...editing,status:e.target.value as typeof editing.status})}>
-            <option value="Operando">Operando</option><option value="Manutenção">Manutenção</option></select></Field>
-          <Field label="Renavam"><input className="inp mono" inputMode="numeric" maxLength={11} value={editing.renavam || ''} onChange={e=>setEditing({...editing,renavam:e.target.value.replace(/\D/g,'').slice(0,11)})}/></Field>
-          <Field label="Chassi / VIN"><input className="inp mono" maxLength={30} value={editing.chassi || ''} onChange={e=>setEditing({...editing,chassi:e.target.value.toUpperCase().trimStart()})}/></Field>
-          <Field label="Centro de Custo"><select className="inp" value={editing.centroCustoId || ''} onChange={e=>setEditing({...editing,centroCustoId:e.target.value || null})}><option value="">Sem classificação</option>{(company.centrosCusto || []).filter(centro=>centro.ativo || centro.id === editing.centroCustoId).map(centro=><option key={centro.id} value={centro.id}>{centro.nome}{!centro.ativo ? ' (Inativo)' : ''}</option>)}</select></Field>
-        </div>
-        <p className="ef-field-help">O hodômetro é atualizado pelos lançamentos da operação, não por esta edição.</p>
-        <div className="flex flex-wrap justify-end gap-2"><Btn type="button" disabled={pendingMutationCount > 0} onClick={()=>setEditing(null)}>Cancelar</Btn><Btn type="submit" v="primary" loading={pendingMutationCount > 0} loadingLabel="Salvando…">Salvar alterações</Btn></div>
-      </form></Modal>}
+      {liveMode && editing && (
+        <Modal title={`Editar veículo ${editing.placa}`} onClose={closeEditVehicle} wide>
+          <form ref={editValidation.formRef} noValidate className="space-y-4" onSubmit={saveVehicle}>
+            <FormErrorBanner message={editValidation.formError} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {(['placa', 'uf', 'modelo', 'categoria'] as const).map((k) => (
+                <Field
+                  key={k}
+                  label={{ placa: 'Placa', uf: 'UF', modelo: 'Modelo', categoria: 'Categoria' }[k]}
+                  error={editValidation.errorFor(k)}
+                >
+                  <input
+                    name={k}
+                    data-field={k}
+                    className={k === 'placa' || k === 'uf' ? 'inp mono' : 'inp'}
+                    maxLength={k === 'uf' ? 2 : k === 'placa' ? 10 : undefined}
+                    list={k === 'categoria' ? 'frotawise-categorias-veiculo-edit' : undefined}
+                    value={editing[k]}
+                    onChange={(e) => updateEditField(k, e.target.value)}
+                    onBlur={() => editValidation.handleFieldBlur(k, editing)}
+                    required
+                  />
+                </Field>
+              ))}
+              <datalist id="frotawise-categorias-veiculo-edit">
+                <option value="Carreta" />
+                <option value="Cavalo Mecânico" />
+                <option value="Caminhão Toco" />
+                <option value="Caminhão Truck" />
+                <option value="Bitruck" />
+              </datalist>
+              <Field label="Quantidade de eixos" error={editValidation.errorFor('eixos')}>
+                <input
+                  name="eixos"
+                  data-field="eixos"
+                  type="number"
+                  className="inp mono"
+                  value={editing.eixos}
+                  min="2"
+                  max="6"
+                  onChange={(e) => updateEditField('eixos', e.target.value)}
+                  onBlur={() => editValidation.handleFieldBlur('eixos', editing)}
+                />
+              </Field>
+              <Field label="Situação" error={editValidation.errorFor('status')}>
+                <select
+                  name="status"
+                  data-field="status"
+                  className="inp"
+                  value={editing.status}
+                  onChange={(e) => updateEditField('status', e.target.value as VehicleEditDraft['status'])}
+                  onBlur={() => editValidation.handleFieldBlur('status', editing)}
+                >
+                  <option value="Operando">Operando</option>
+                  <option value="Manutenção">Manutenção</option>
+                </select>
+              </Field>
+              <Field label="RENAVAM (opcional)" error={editValidation.errorFor('renavam')}>
+                <input
+                  name="renavam"
+                  data-field="renavam"
+                  className="inp mono"
+                  inputMode="numeric"
+                  maxLength={11}
+                  placeholder="11 dígitos (ou 9 no formato legado)"
+                  value={editing.renavam}
+                  onChange={(e) => updateEditField('renavam', e.target.value.replace(/\D/g, '').slice(0, 11))}
+                  onBlur={() => editValidation.handleFieldBlur('renavam', editing)}
+                />
+              </Field>
+              <Field label="Chassi / VIN (opcional)" error={editValidation.errorFor('chassi')}>
+                <input
+                  name="chassi"
+                  data-field="chassi"
+                  className="inp mono"
+                  maxLength={30}
+                  value={editing.chassi}
+                  onChange={(e) => updateEditField('chassi', e.target.value.toUpperCase().trimStart())}
+                  onBlur={() => editValidation.handleFieldBlur('chassi', editing)}
+                />
+              </Field>
+              <Field label="Centro de Custo" error={editValidation.errorFor('centroCustoId')}>
+                <select
+                  name="centroCustoId"
+                  data-field="centroCustoId"
+                  className="inp"
+                  value={editing.centroCustoId}
+                  onChange={(e) => updateEditField('centroCustoId', e.target.value)}
+                  onBlur={() => editValidation.handleFieldBlur('centroCustoId', editing)}
+                >
+                  <option value="">Sem classificação</option>
+                  {(company.centrosCusto || [])
+                    .filter((centro) => centro.ativo || centro.id === editing.originalCentroCustoId)
+                    .map((centro) => (
+                      <option key={centro.id} value={centro.id}>
+                        {centro.nome}
+                        {!centro.ativo ? ' (Inativo)' : ''}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+            </div>
+            <p className="ef-field-help">O hodômetro é atualizado pelos lançamentos da operação, não por esta edição.</p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Btn type="button" disabled={pendingMutationCount > 0} onClick={closeEditVehicle}>
+                Cancelar
+              </Btn>
+              <Btn type="submit" v="primary" loading={pendingMutationCount > 0} loadingLabel="Salvando…">
+                Salvar alterações
+              </Btn>
+            </div>
+          </form>
+        </Modal>
+      )}
       <div className="card overflow-hidden">
       <SectionHead title="Frota de veículos" sub="Consulte um veículo pela placa para acessar sua ficha operacional.">
         <div className="flex flex-wrap items-center gap-2">
@@ -163,7 +358,7 @@ export default function VeiculosPage() {
                         label={`Mais ações do veículo ${v.placa}`}
                         actions={[
                           { label: 'Abrir detalhes', onClick: () => setDetailVehicleId(v.id) },
-                          ...(canEdit ? [{ label: 'Editar veículo', onClick: () => setEditing({ ...v }) }] : []),
+                          ...(canEdit ? [{ label: 'Editar veículo', onClick: () => openEditVehicle(v) }] : []),
                           ...(canDelete ? [{ label: 'Excluir veículo', onClick: () => setDeleting(v), danger: true }] : []),
                         ] satisfies RowAction[]}
                       />
@@ -177,7 +372,7 @@ export default function VeiculosPage() {
         </div>
         <div className="ef-mobile-vehicle-list">{visible.map(v => {
           const mounted = tires.filter(t => t.veiculoAtualId === v.id).length;
-          return <article key={v.id} className="ef-mobile-vehicle-card"><div className="ef-mobile-vehicle-head"><button type="button" className="ef-plate-link" onClick={() => setDetailVehicleId(v.id)}><Plate v={v}/></button><Chip tone={v.status === 'Operando' ? 'teal' : 'amber'}>{v.status}</Chip></div><h3>{v.modelo}</h3><p>{v.categoria}</p><div className="ef-mobile-vehicle-facts"><span><small>Hodômetro</small><b>{formatNumber(v.kmAtual)} km</b></span><span><small>Pneus montados</small><b>{mounted} pneus</b></span><span><small>Eixos</small><b>{v.eixos}</b></span></div><div className="ef-mobile-vehicle-actions"><Btn sm onClick={() => setDetailVehicleId(v.id)}>Abrir ficha</Btn><Btn sm v="primary" onClick={() => { setSelectedChassisVehicleId(v.id); router.push('/pneus'); }}>Ver chassi</Btn>{canEdit && <Btn sm onClick={() => setEditing({...v})}>Editar</Btn>}{canDelete && <Btn sm onClick={() => setDeleting(v)}>Excluir</Btn>}</div></article>;
+          return <article key={v.id} className="ef-mobile-vehicle-card"><div className="ef-mobile-vehicle-head"><button type="button" className="ef-plate-link" onClick={() => setDetailVehicleId(v.id)}><Plate v={v}/></button><Chip tone={v.status === 'Operando' ? 'teal' : 'amber'}>{v.status}</Chip></div><h3>{v.modelo}</h3><p>{v.categoria}</p><div className="ef-mobile-vehicle-facts"><span><small>Hodômetro</small><b>{formatNumber(v.kmAtual)} km</b></span><span><small>Pneus montados</small><b>{mounted} pneus</b></span><span><small>Eixos</small><b>{v.eixos}</b></span></div><div className="ef-mobile-vehicle-actions"><Btn sm onClick={() => setDetailVehicleId(v.id)}>Abrir ficha</Btn><Btn sm v="primary" onClick={() => { setSelectedChassisVehicleId(v.id); router.push('/pneus'); }}>Ver chassi</Btn>{canEdit && <Btn sm onClick={() => openEditVehicle(v)}>Editar</Btn>}{canDelete && <Btn sm onClick={() => setDeleting(v)}>Excluir</Btn>}</div></article>;
         })}</div>
         </>
       )}

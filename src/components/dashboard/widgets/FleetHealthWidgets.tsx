@@ -6,7 +6,7 @@ import { CheckCircle2, Fuel, Settings, ShieldAlert, Wrench } from 'lucide-react'
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { Btn, Chip, Empty, Plate, SectionHead } from '@/components/ui';
 import { TiresPortfolioDonutChart } from '@/components/charts';
-import { formatDec, formatNumber } from '@/services/api';
+import { formatDec, formatMaintenanceCategory, formatNumber } from '@/services/api';
 import { getClassificacaoTone } from '@/services/statusTones';
 import type { DashboardWidgetProps } from './KpiWidgets';
 
@@ -282,7 +282,7 @@ export const PreventiveMaintenanceWidget = React.memo<DashboardWidgetProps>(
                       <td>
                         <div className="font-semibold">{al.r.peca}</div>
                         <div className="ef-t12" style={{ color: 'var(--mute)' }}>
-                          {al.r.categoria} · a cada {formatNumber(al.r.km)} km
+                          {formatMaintenanceCategory(al.r.categoria)} · a cada {formatNumber(al.r.km)} km
                         </div>
                       </td>
                       <td className="mono text-right">{formatNumber(al.ultimo?.km || 0)} km</td>

@@ -36,14 +36,29 @@ import {
 import { INITIAL_TRIPS, normalizarViagens, sincronizarDespesaAbastecimento } from '@/services/viagensService';
 import { normalizarMultas } from '@/services/multasService';
 import { normalizarCustosFixos } from '@/services/custosFixosService';
-import { CATEGORIAS_MANUTENCAO, KM_AVISO_PREVENTIVA, STORAGE_KEYS, formatCurrency, formatDec, formatNumber, today } from '@/services/api';
+import {
+  CATEGORIAS_MANUTENCAO,
+  KM_AVISO_PREVENTIVA,
+  STORAGE_KEYS,
+  formatCurrency,
+  formatDec,
+  formatMaintenanceCategory,
+  formatNumber,
+  sameMaintenanceCategory,
+  today,
+} from '@/services/api';
 import { normalizeStoredValue } from '@/lib/storage';
 import { httpClient } from '@/lib/http/client';
 import { readAllPages, mapAccounts, mapCosts, mapPlans, mapTrips } from '@/services/operacional39Service';
 import { getClientEnv } from '@/config/env';
-import { friendlyError } from '@/lib/errors';
+import { FrotaWiseApiError, friendlyError, normalizeApiError } from '@/lib/errors';
 
 export type ToastTone = 'success' | 'error' | 'warning' | 'info';
+
+export interface LiveMutationOptions {
+  onError?: (error: FrotaWiseApiError) => void;
+  suppressToast?: boolean;
+}
 
 interface TireActionModalState {
   tire: Pneu;
@@ -181,8 +196,8 @@ interface FrotaWiseContextValue {
   pendingMutationCount: number;
   liveError: string | null;
   refreshLiveData: () => Promise<void>;
-  runLiveMutation: (method: 'post'|'put'|'patch'|'delete', path: string, payload?: unknown, success?: string, idempotent?: boolean, retryKey?: string) => Promise<boolean>;
-  runLiveRequest: <T = unknown>(method: 'post'|'put'|'patch'|'delete', path: string, payload?: unknown, success?: string, idempotent?: boolean, retryKey?: string) => Promise<T | null>;
+  runLiveMutation: (method: 'post'|'put'|'patch'|'delete', path: string, payload?: unknown, success?: string, idempotent?: boolean, retryKey?: string, options?: LiveMutationOptions) => Promise<boolean>;
+  runLiveRequest: <T = unknown>(method: 'post'|'put'|'patch'|'delete', path: string, payload?: unknown, success?: string, idempotent?: boolean, retryKey?: string, options?: LiveMutationOptions) => Promise<T | null>;
 }
 
 const FrotaWiseContext = createContext<FrotaWiseContextValue | null>(null);
@@ -393,7 +408,8 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
     payload?: unknown,
     success?: string,
     idempotent = false,
-    retryKey?: string
+    retryKey?: string,
+    options?: LiveMutationOptions
   ): Promise<T | null> => {
     // Bloqueia duplo clique concorrente na mesma operação.
     const flightId = `${method}:${path}`;
@@ -413,7 +429,11 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
       if (success) showToast(success);
       return (resp.data ?? ({} as T));
     } catch (e: unknown) {
-      showToast(friendlyError(e), 'error');
+      const apiError = normalizeApiError(e);
+      options?.onError?.(apiError);
+      if (!options?.suppressToast) {
+        showToast(friendlyError(apiError), 'error');
+      }
       return null;
     } finally {
       liveMutationInFlight.current.delete(flightId);
@@ -421,8 +441,8 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const runLiveMutation = async (method: 'post'|'put'|'patch'|'delete', path: string, payload?: unknown, success?: string, idempotent=false, retryKey?: string): Promise<boolean> => {
-    const res = await runLiveRequest(method, path, payload, success, idempotent, retryKey);
+  const runLiveMutation = async (method: 'post'|'put'|'patch'|'delete', path: string, payload?: unknown, success?: string, idempotent=false, retryKey?: string, options?: LiveMutationOptions): Promise<boolean> => {
+    const res = await runLiveRequest(method, path, payload, success, idempotent, retryKey, options);
     return res !== null;
   };
 
@@ -606,9 +626,18 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
 
   const maintByCategory = useMemo(() => {
     const base: { categoria: string; valor: number; qtd: number }[] = CATEGORIAS_MANUTENCAO.map((k) => ({ categoria: k, valor: 0, qtd: 0 }));
+    const extras = new Map<string, { categoria: string; valor: number; qtd: number }>();
     let sem: { categoria: string; valor: number; qtd: number } | null = null;
     maintenances.forEach((m) => {
-      let alvo = base.find((b) => b.categoria === m.categoria);
+      const formatted = formatMaintenanceCategory(m.categoria);
+      let alvo = formatted ? base.find((b) => sameMaintenanceCategory(b.categoria, formatted)) : undefined;
+      if (!alvo && formatted) {
+        alvo = extras.get(formatted);
+        if (!alvo) {
+          alvo = { categoria: formatted, valor: 0, qtd: 0 };
+          extras.set(formatted, alvo);
+        }
+      }
       if (!alvo) {
         sem = sem || { categoria: 'Sem categoria', valor: 0, qtd: 0 };
         alvo = sem;
@@ -618,7 +647,7 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
         alvo.qtd += 1;
       }
     });
-    return sem ? [...base, sem] : base;
+    return [...base, ...extras.values(), ...(sem ? [sem] : [])];
   }, [maintenances]);
 
   const locallyComputedPreventiveList = useMemo<AlertaPreventivaItem[]>(() => {
@@ -650,23 +679,32 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
 
     (Array.isArray(vehicles) ? vehicles : []).forEach((v) => {
       const centro = (company?.centrosCusto || []).find((item) => item.id === v.centroCustoId && item.ativo);
-      const regrasPreventivas = centro?.regrasManutencao?.length
-        ? centro.regrasManutencao
-        : (company?.regrasManutencao || []);
+      const globalRules = company?.regrasManutencao || [];
+      const ccRules = centro?.regrasManutencao || [];
+      const mergedRules = new Map<string, (typeof globalRules)[number]>();
+      for (const r of globalRules) {
+        if (r.modelo && !normTxt(v.modelo).includes(normTxt(r.modelo))) continue;
+        mergedRules.set(`${normTxt(formatMaintenanceCategory(r.categoria))}::${normTxt(r.peca)}`, r);
+      }
+      for (const r of ccRules) {
+        if (r.modelo && !normTxt(v.modelo).includes(normTxt(r.modelo))) continue;
+        mergedRules.set(`${normTxt(formatMaintenanceCategory(r.categoria))}::${normTxt(r.peca)}`, r);
+      }
+      const regrasPreventivas = [...mergedRules.values()];
       const valorAlerta = Number(centro?.kmAlertaPreventiva);
       const limiteAlerta = centro && Number.isFinite(valorAlerta)
         ? Math.max(0, valorAlerta)
         : KM_AVISO_PREVENTIVA;
       regrasPreventivas.forEach((r) => {
-        if (r.modelo && normTxt(r.modelo) !== normTxt(v.modelo)) return;
         const alvoPeca = normTxt(r.peca);
         const feitos = maintenances.filter((m) => {
           if (
             m.veiculoId !== v.id ||
+            m.tipo !== 'Preventiva' ||
             m.km === null ||
             m.km === undefined ||
             !Number.isFinite(Number(m.km)) ||
-            normTxt(m.categoria) !== normTxt(r.categoria)
+            !sameMaintenanceCategory(m.categoria, r.categoria)
           ) return false;
           if (!alvoPeca) return true;
           const peca = normTxt(m.peca);

@@ -7,7 +7,14 @@ import { Route, Plus, Fuel, DollarSign, Gauge, CheckCircle2, Eye, Pencil, Trash2
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { useAuth } from '@/hooks/useAuth';
 import { formatCurrency, formatNumber, today } from '@/services/api';
-import { Btn, Chip, Empty, Field, FormActions, Kpi, Modal, Plate, PlateFilter, SectionHead } from '@/components/ui';
+import { Btn, Chip, Empty, Field, FormActions, FormErrorBanner, Kpi, Modal, Plate, PlateFilter, SectionHead, cx } from '@/components/ui';
+import { useFormValidation } from '@/hooks/useFormValidation';
+import {
+  validateDecimal,
+  validateInteger,
+  validateIsoDate,
+  validateOptionalMaxLength,
+} from '@/lib/validation';
 import { normPlaca } from '@/services/multasService';
 import {
   distanciaViagem,
@@ -64,12 +71,106 @@ export default function ViagensPage() {
   const [detailTrip, setDetailTrip] = useState<Viagem | null>(null);
   const handledDeepLink = useRef('');
 
+  const tripValidation = useFormValidation<TripForm>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const numErr = validateInteger(draft.numero, {
+        required: true,
+        min: 1,
+        label: 'Nº da viagem',
+        requiredMessage: 'Informe o número da viagem.',
+      });
+      if (numErr) {
+        errs.numero = numErr;
+      } else if (
+        trips.some((t) => t.id !== editingId && Number(t.numero) === Number(draft.numero))
+      ) {
+        errs.numero = `Já existe uma viagem cadastrada com o número ${draft.numero}.`;
+      }
+      if (!draft.veiculoId) errs.veiculoId = 'Selecione um veículo.';
+      const dataErr = validateIsoDate(draft.data, { required: true });
+      if (dataErr) errs.data = dataErr;
+      const origErr = validateOptionalMaxLength(draft.origem, 255, 'Origem');
+      if (origErr) errs.origem = origErr;
+      const destErr = validateOptionalMaxLength(draft.destino, 255, 'Destino');
+      if (destErr) errs.destino = destErr;
+      const kmIniErr = validateInteger(draft.kmInicial, {
+        required: true,
+        min: 0,
+        label: 'KM inicial',
+        requiredMessage: 'Informe o KM inicial da viagem.',
+      });
+      if (kmIniErr) errs.kmInicial = kmIniErr;
+      if (draft.kmFinal !== '') {
+        const kmFimErr = validateInteger(draft.kmFinal, { min: 0, label: 'KM final' });
+        if (kmFimErr) errs.kmFinal = kmFimErr;
+        else if (!kmIniErr && Number(draft.kmFinal) < Number(draft.kmInicial)) {
+          errs.kmFinal = 'O KM final não pode ser menor que o KM inicial.';
+        }
+      }
+      draft.itens.forEach((it, idx) => {
+        const hasAny = it.descricao.trim() !== '' || Number(it.valor) > 0;
+        if (hasAny && !it.descricao.trim()) {
+          errs[`itens.${idx}.descricao`] = 'Informe a descrição do item.';
+        }
+        const qtdErr = validateDecimal(String(it.quantidade ?? ''), {
+          required: true,
+          gt: 0,
+          label: `Quantidade do item ${idx + 1}`,
+        });
+        if (qtdErr) errs[`itens.${idx}.quantidade`] = qtdErr;
+        if (Number(it.valor) < 0 || !Number.isFinite(Number(it.valor))) {
+          errs[`itens.${idx}.valor`] = 'Informe um valor válido (maior ou igual a zero).';
+        }
+      });
+      draft.despesas.forEach((d, idx) => {
+        if (d.origem === 'abastecimento') return;
+        if (Number(d.valor) > 0 && !d.descricao.trim()) {
+          errs[`despesas.${idx}.descricao`] = 'Informe a descrição da despesa.';
+        }
+        if (Number(d.valor) < 0 || !Number.isFinite(Number(d.valor))) {
+          errs[`despesas.${idx}.valor`] = 'Informe um valor válido (maior ou igual a zero).';
+        }
+      });
+      const obsErr = validateOptionalMaxLength(draft.obs, 5000, 'Observações');
+      if (obsErr) errs.obs = obsErr;
+      return errs;
+    },
+    {
+      fieldOrder: ['numero', 'veiculoId', 'data', 'origem', 'destino', 'kmInicial', 'kmFinal', 'obs'],
+    }
+  );
+
+  const completionValidation = useFormValidation<{ completionKm: string }>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const kmErr = validateInteger(draft.completionKm, {
+        required: true,
+        min: 0,
+        label: 'KM final',
+        requiredMessage: 'Informe o KM final registrado no veículo.',
+      });
+      if (kmErr) {
+        errs.completionKm = kmErr;
+      } else if (completing && Number(draft.completionKm) < completing.kmInicial) {
+        errs.completionKm = `O KM final não pode ser menor que o KM inicial (${formatNumber(completing.kmInicial)} km).`;
+      }
+      return errs;
+    },
+    {
+      fieldOrder: ['completionKm'],
+      fieldAliases: { kmFinal: 'completionKm' },
+    }
+  );
+
   const startCompletion = (trip: Viagem) => {
+    completionValidation.resetValidation();
     setCompleting(trip);
     setCompletionKm('');
   };
   const closeCompletion = () => {
     setCompleting(null);
+    completionValidation.resetValidation();
     if (searchParams.has('concluir')) router.replace('/viagens', { scroll: false });
   };
 
@@ -81,6 +182,7 @@ export default function ViagensPage() {
     if (!trip) return;
     handledDeepLink.current = completionTarget;
     startCompletion(trip);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canWriteTrips, completionTarget, trips]);
 
   const plates = useMemo(() => vehicles.map((v) => v.placa).sort(), [vehicles]);
@@ -106,12 +208,14 @@ export default function ViagensPage() {
   });
 
   const openNew = () => {
+    tripValidation.resetValidation();
     setEditingId(null);
     setCreateKey(crypto.randomUUID());
     setForm(blank());
     setOpen(true);
   };
   const openEdit = (t: Viagem) => {
+    tripValidation.resetValidation();
     setEditingId(t.id);
     setCreateKey('');
     setForm({
@@ -132,9 +236,15 @@ export default function ViagensPage() {
     setOpen(false);
     setEditingId(null);
     setForm(null);
+    tripValidation.resetValidation();
   };
 
-  const persistTrip = (trip: Viagem, old: Viagem | undefined, onSuccess: () => void) => {
+  const persistTrip = (
+    trip: Viagem,
+    old: Viagem | undefined,
+    onSuccess: () => void,
+    onServerError?: (err: unknown) => void
+  ) => {
     if (liveMode) {
       const payload = tripPayload(trip);
       // O backend não permite mudar número/veículo após a criação.
@@ -148,7 +258,8 @@ export default function ViagensPage() {
         old ? `/viagens/${old.id}` : '/viagens',
         old ? changes : payload,
         old ? 'Viagem atualizada.' : 'Viagem cadastrada.',
-        !old, createKey
+        !old, createKey,
+        onServerError ? { onError: onServerError } : undefined
       ).then((ok) => { if (ok) onSuccess(); });
       return;
     }
@@ -169,12 +280,20 @@ export default function ViagensPage() {
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form) return;
+    if (!tripValidation.validateAll(form)) {
+      showToast('Corrija os campos destacados antes de salvar a viagem.', 'error');
+      return;
+    }
     const draft = {
       numero: Number(form.numero), veiculoId: form.veiculoId, data: form.data,
       kmInicial: Number(form.kmInicial), kmFinal: form.kmFinal === '' ? null : Number(form.kmFinal),
     };
     const erro = validarViagem(draft, trips, editingId);
-    if (erro) { showToast(erro, 'error'); return; }
+    if (erro) {
+      tripValidation.setFormError(erro);
+      showToast(erro, 'error');
+      return;
+    }
     const old = editingId ? trips.find(t => t.id === editingId) : undefined;
     // Despesas geradas pelo abastecimento nunca são sobrescritas por edição manual.
     const trip: Viagem = {
@@ -186,19 +305,28 @@ export default function ViagensPage() {
         ...form.despesas.filter(d => d.origem === 'manual' && (d.descricao.trim() || Number(d.valor))),
       ],
     };
-    persistTrip(trip, old, close);
+    persistTrip(trip, old, close, (err) => {
+      tripValidation.applyServerError(err);
+    });
   };
 
   const finishTrip = (e: React.FormEvent) => {
     e.preventDefault();
     if (!completing) return;
-    if (!completionKm.trim() || !Number.isFinite(Number(completionKm))) {
-      showToast('Informe o KM final registrado no veículo.', 'error'); return;
+    if (!completionValidation.validateAll({ completionKm })) {
+      showToast('Informe um KM final válido para concluir a viagem.', 'error');
+      return;
     }
     const updated = { ...completing, kmFinal: Number(completionKm) };
     const erro = validarViagem(updated, trips, completing.id);
-    if (erro) { showToast(erro, 'error'); return; }
-    persistTrip(updated, completing, closeCompletion);
+    if (erro) {
+      completionValidation.setFieldError('completionKm', erro);
+      showToast(erro, 'error');
+      return;
+    }
+    persistTrip(updated, completing, closeCompletion, (err) => {
+      completionValidation.applyServerError(err);
+    });
   };
 
   const remove = (t: Viagem) => {
@@ -372,14 +500,32 @@ export default function ViagensPage() {
 
       {completing && (
         <Modal title={`Concluir viagem nº ${completing.numero}`} onClose={closeCompletion}>
-          <form onSubmit={finishTrip} className="space-y-4">
+          <form ref={completionValidation.formRef} noValidate onSubmit={finishTrip} className="space-y-4">
+            <FormErrorBanner message={completionValidation.formError} />
             <div className="ef-trip-complete-summary">
               <div><span>Veículo</span><b>{vehicles.find(v => v.id === completing.veiculoId)?.placa || 'Não encontrado'}</b></div>
               <div><span>KM inicial</span><b className="mono">{formatNumber(completing.kmInicial)} km</b></div>
               <p>{completing.origem || 'Origem'} → {completing.destino || 'Destino'}</p>
             </div>
-            <Field label="KM final do veículo">
-              <input autoFocus required type="number" min={completing.kmInicial} step="1" inputMode="numeric" className="inp mono" value={completionKm} onChange={e => setCompletionKm(e.target.value)} placeholder={`A partir de ${formatNumber(completing.kmInicial)} km`} />
+            <Field label="KM final do veículo" error={completionValidation.errorFor('completionKm')}>
+              <input
+                name="completionKm"
+                data-field="completionKm"
+                autoFocus
+                required
+                type="number"
+                min={completing.kmInicial}
+                step="1"
+                inputMode="numeric"
+                className="inp mono"
+                value={completionKm}
+                onBlur={() => completionValidation.handleFieldBlur('completionKm', { completionKm })}
+                onChange={(e) => {
+                  setCompletionKm(e.target.value);
+                  completionValidation.handleFieldChange('completionKm', { completionKm: e.target.value });
+                }}
+                placeholder={`A partir de ${formatNumber(completing.kmInicial)} km`}
+              />
             </Field>
             <div className="ef-trip-complete-distance">
               <span>Distância percorrida</span><b className="mono">{completionKm.trim() && Number(completionKm) >= completing.kmInicial ? `${formatNumber(Number(completionKm) - completing.kmInicial)} km` : '—'}</b>
@@ -392,25 +538,50 @@ export default function ViagensPage() {
 
       {open && form && (
         <Modal wide title={editingId ? `Editar viagem nº ${form.numero}` : 'Registrar viagem'} onClose={close}>
-          <form onSubmit={save} className="space-y-3">
+          <form ref={tripValidation.formRef} noValidate onSubmit={save} className="space-y-3">
+            <FormErrorBanner message={tripValidation.formError} />
             <div className="grid grid-cols-3 gap-3">
-              <Field label="Nº da viagem">
-                <input type="number" min="1" required disabled={liveMode && !!editingId} className="inp mono" value={form.numero}
-                  onChange={(e) => setForm({ ...form, numero: e.target.value })} />
+              <Field label="Nº da viagem" error={tripValidation.errorFor('numero')}>
+                <input
+                  name="numero"
+                  data-field="numero"
+                  type="number"
+                  min="1"
+                  required
+                  disabled={liveMode && !!editingId}
+                  className="inp mono"
+                  value={form.numero}
+                  onBlur={() => tripValidation.handleFieldBlur('numero', form)}
+                  onChange={(e) => {
+                    const next = { ...form, numero: e.target.value };
+                    setForm(next);
+                    tripValidation.handleFieldChange('numero', next);
+                  }}
+                />
               </Field>
               <div className="col-span-2">
-                <Field label="Veículo">
-                  <select required disabled={liveMode && !!editingId} className="inp" value={form.veiculoId}
+                <Field label="Veículo" error={tripValidation.errorFor('veiculoId')}>
+                  <select
+                    name="veiculoId"
+                    data-field="veiculoId"
+                    required
+                    disabled={liveMode && !!editingId}
+                    className="inp"
+                    value={form.veiculoId}
+                    onBlur={() => tripValidation.handleFieldBlur('veiculoId', form)}
                     onChange={(e) => {
                       const id = e.target.value;
                       const v = vehicles.find((x) => x.id === id);
-                      setForm({
+                      const next = {
                         ...form,
                         veiculoId: id,
                         // Nova viagem: o KM inicial vem do hodômetro atual do veículo.
                         kmInicial: !editingId && v ? String(v.kmAtual) : form.kmInicial,
-                      });
-                    }}>
+                      };
+                      setForm(next);
+                      tripValidation.handleFieldChange('veiculoId', next, ['kmInicial', 'kmFinal']);
+                    }}
+                  >
                     <option value="">Selecione o veículo...</option>
                     {vehicles.map((v) => (
                       <option key={v.id} value={v.id}>{v.placa} — {v.modelo}</option>
@@ -420,25 +591,84 @@ export default function ViagensPage() {
               </div>
             </div>
             <div className="grid grid-cols-3 gap-3">
-              <Field label="Data">
-                <input type="date" required className="inp" value={form.data}
-                  onChange={(e) => setForm({ ...form, data: e.target.value })} />
+              <Field label="Data" error={tripValidation.errorFor('data')}>
+                <input
+                  name="data"
+                  data-field="data"
+                  type="date"
+                  required
+                  className="inp"
+                  value={form.data}
+                  onBlur={() => tripValidation.handleFieldBlur('data', form)}
+                  onChange={(e) => {
+                    const next = { ...form, data: e.target.value };
+                    setForm(next);
+                    tripValidation.handleFieldChange('data', next);
+                  }}
+                />
               </Field>
-              <Field label="Origem">
-                <input className="inp" value={form.origem} onChange={(e) => setForm({ ...form, origem: e.target.value })} />
+              <Field label="Origem" error={tripValidation.errorFor('origem')}>
+                <input
+                  name="origem"
+                  data-field="origem"
+                  className="inp"
+                  value={form.origem}
+                  onBlur={() => tripValidation.handleFieldBlur('origem', form)}
+                  onChange={(e) => {
+                    const next = { ...form, origem: e.target.value };
+                    setForm(next);
+                    tripValidation.handleFieldChange('origem', next);
+                  }}
+                />
               </Field>
-              <Field label="Destino">
-                <input className="inp" value={form.destino} onChange={(e) => setForm({ ...form, destino: e.target.value })} />
+              <Field label="Destino" error={tripValidation.errorFor('destino')}>
+                <input
+                  name="destino"
+                  data-field="destino"
+                  className="inp"
+                  value={form.destino}
+                  onBlur={() => tripValidation.handleFieldBlur('destino', form)}
+                  onChange={(e) => {
+                    const next = { ...form, destino: e.target.value };
+                    setForm(next);
+                    tripValidation.handleFieldChange('destino', next);
+                  }}
+                />
               </Field>
             </div>
             <div className="grid grid-cols-3 gap-3">
-              <Field label="KM inicial">
-                <input type="number" min="0" required className="inp mono" value={form.kmInicial}
-                  onChange={(e) => setForm({ ...form, kmInicial: e.target.value })} />
+              <Field label="KM inicial" error={tripValidation.errorFor('kmInicial')}>
+                <input
+                  name="kmInicial"
+                  data-field="kmInicial"
+                  type="number"
+                  min="0"
+                  required
+                  className="inp mono"
+                  value={form.kmInicial}
+                  onBlur={() => tripValidation.handleFieldBlur('kmInicial', form)}
+                  onChange={(e) => {
+                    const next = { ...form, kmInicial: e.target.value };
+                    setForm(next);
+                    tripValidation.handleFieldChange('kmInicial', next, ['kmFinal']);
+                  }}
+                />
               </Field>
-              <Field label="KM final (vazio = em andamento)">
-                <input type="number" min="0" className="inp mono" value={form.kmFinal}
-                  onChange={(e) => setForm({ ...form, kmFinal: e.target.value })} />
+              <Field label="KM final (vazio = em andamento)" error={tripValidation.errorFor('kmFinal')}>
+                <input
+                  name="kmFinal"
+                  data-field="kmFinal"
+                  type="number"
+                  min="0"
+                  className="inp mono"
+                  value={form.kmFinal}
+                  onBlur={() => tripValidation.handleFieldBlur('kmFinal', form)}
+                  onChange={(e) => {
+                    const next = { ...form, kmFinal: e.target.value };
+                    setForm(next);
+                    tripValidation.handleFieldChange('kmFinal', next);
+                  }}
+                />
               </Field>
               <Field label="KM percorrido">
                 <input readOnly tabIndex={-1} className="inp mono"
@@ -458,17 +688,70 @@ export default function ViagensPage() {
                   Item
                 </Btn>
               </div>
-              {form.itens.map((it, i) => (
-                <div key={it.id} className="grid grid-cols-[minmax(0,1fr)_90px_140px_auto] gap-2 mt-2">
-                  <input className="inp" placeholder="Descrição do produto transportado" value={it.descricao}
-                    onChange={(e) => setForm({ ...form, itens: form.itens.map((x, j) => (j === i ? { ...x, descricao: e.target.value } : x)) })} />
-                  <input type="number" min="0.01" step="any" required className="inp mono" placeholder="Qtd." aria-label={`Quantidade do item ${i + 1}`} value={it.quantidade ?? 1}
-                    onChange={(e) => setForm({ ...form, itens: form.itens.map((x, j) => (j === i ? { ...x, quantidade: Number(e.target.value) } : x)) })} />
-                  <input type="number" min="0" step="0.01" className="inp mono" placeholder="Valor total (R$)" value={it.valor || ''}
-                    onChange={(e) => setForm({ ...form, itens: form.itens.map((x, j) => (j === i ? { ...x, valor: Number(e.target.value) } : x)) })} />
-                  <Btn sm type="button" className="ef-del" onClick={() => setForm({ ...form, itens: form.itens.filter((_, j) => j !== i) })}>×</Btn>
-                </div>
-              ))}
+              {form.itens.map((it, i) => {
+                const descErr = tripValidation.errorFor(`itens.${i}.descricao`);
+                const qtdErr = tripValidation.errorFor(`itens.${i}.quantidade`);
+                const valErr = tripValidation.errorFor(`itens.${i}.valor`);
+                const rowErr = descErr || qtdErr || valErr;
+                return (
+                  <div key={it.id} className="mt-2">
+                    <div className="grid grid-cols-[minmax(0,1fr)_90px_140px_auto] gap-2">
+                      <input
+                        name={`itens.${i}.descricao`}
+                        data-field={`itens.${i}.descricao`}
+                        aria-invalid={descErr ? true : undefined}
+                        className={cx('inp', descErr && 'inp-invalid')}
+                        placeholder="Descrição do produto transportado"
+                        value={it.descricao}
+                        onBlur={() => tripValidation.handleFieldBlur(`itens.${i}.descricao`, form)}
+                        onChange={(e) => {
+                          const next = { ...form, itens: form.itens.map((x, j) => (j === i ? { ...x, descricao: e.target.value } : x)) };
+                          setForm(next);
+                          tripValidation.handleFieldChange(`itens.${i}.descricao`, next);
+                        }}
+                      />
+                      <input
+                        name={`itens.${i}.quantidade`}
+                        data-field={`itens.${i}.quantidade`}
+                        aria-invalid={qtdErr ? true : undefined}
+                        type="number"
+                        min="0.01"
+                        step="any"
+                        required
+                        className={cx('inp mono', qtdErr && 'inp-invalid')}
+                        placeholder="Qtd."
+                        aria-label={`Quantidade do item ${i + 1}`}
+                        value={it.quantidade ?? 1}
+                        onBlur={() => tripValidation.handleFieldBlur(`itens.${i}.quantidade`, form)}
+                        onChange={(e) => {
+                          const next = { ...form, itens: form.itens.map((x, j) => (j === i ? { ...x, quantidade: Number(e.target.value) } : x)) };
+                          setForm(next);
+                          tripValidation.handleFieldChange(`itens.${i}.quantidade`, next);
+                        }}
+                      />
+                      <input
+                        name={`itens.${i}.valor`}
+                        data-field={`itens.${i}.valor`}
+                        aria-invalid={valErr ? true : undefined}
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className={cx('inp mono', valErr && 'inp-invalid')}
+                        placeholder="Valor total (R$)"
+                        value={it.valor || ''}
+                        onBlur={() => tripValidation.handleFieldBlur(`itens.${i}.valor`, form)}
+                        onChange={(e) => {
+                          const next = { ...form, itens: form.itens.map((x, j) => (j === i ? { ...x, valor: Number(e.target.value) } : x)) };
+                          setForm(next);
+                          tripValidation.handleFieldChange(`itens.${i}.valor`, next, [`itens.${i}.descricao`]);
+                        }}
+                      />
+                      <Btn sm type="button" className="ef-del" onClick={() => setForm({ ...form, itens: form.itens.filter((_, j) => j !== i) })}>×</Btn>
+                    </div>
+                    {rowErr && <span role="alert" className="ef-field-error">{rowErr}</span>}
+                  </div>
+                );
+              })}
             </div>
 
             <div>
@@ -487,19 +770,65 @@ export default function ViagensPage() {
                       <span className="ef-t12" style={{ color: 'var(--mute)' }}> (vinculada ao abastecimento)</span></span>
                     <b className="mono ef-t13">{formatCurrency(d.valor)}</b>
                   </div>
-                ) : (
-                  <div key={d.id} className="grid grid-cols-[1fr_140px_auto] gap-2 mt-2">
-                    <input className="inp" placeholder="Ex.: pedágio, diária" value={d.descricao}
-                      onChange={(e) => setForm({ ...form, despesas: form.despesas.map((x, j) => (j === i ? { ...x, descricao: e.target.value } : x)) })} />
-                    <input type="number" min="0" step="0.01" className="inp mono" placeholder="Valor (R$)" value={d.valor || ''}
-                      onChange={(e) => setForm({ ...form, despesas: form.despesas.map((x, j) => (j === i ? { ...x, valor: Number(e.target.value) } : x)) })} />
-                    <Btn sm type="button" className="ef-del" onClick={() => setForm({ ...form, despesas: form.despesas.filter((_, j) => j !== i) })}>×</Btn>
-                  </div>
-                )
+                ) : (() => {
+                  const descErr = tripValidation.errorFor(`despesas.${i}.descricao`);
+                  const valErr = tripValidation.errorFor(`despesas.${i}.valor`);
+                  const rowErr = descErr || valErr;
+                  return (
+                    <div key={d.id} className="mt-2">
+                      <div className="grid grid-cols-[1fr_140px_auto] gap-2">
+                        <input
+                          name={`despesas.${i}.descricao`}
+                          data-field={`despesas.${i}.descricao`}
+                          aria-invalid={descErr ? true : undefined}
+                          className={cx('inp', descErr && 'inp-invalid')}
+                          placeholder="Ex.: pedágio, diária"
+                          value={d.descricao}
+                          onBlur={() => tripValidation.handleFieldBlur(`despesas.${i}.descricao`, form)}
+                          onChange={(e) => {
+                            const next = { ...form, despesas: form.despesas.map((x, j) => (j === i ? { ...x, descricao: e.target.value } : x)) };
+                            setForm(next);
+                            tripValidation.handleFieldChange(`despesas.${i}.descricao`, next);
+                          }}
+                        />
+                        <input
+                          name={`despesas.${i}.valor`}
+                          data-field={`despesas.${i}.valor`}
+                          aria-invalid={valErr ? true : undefined}
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          className={cx('inp mono', valErr && 'inp-invalid')}
+                          placeholder="Valor (R$)"
+                          value={d.valor || ''}
+                          onBlur={() => tripValidation.handleFieldBlur(`despesas.${i}.valor`, form)}
+                          onChange={(e) => {
+                            const next = { ...form, despesas: form.despesas.map((x, j) => (j === i ? { ...x, valor: Number(e.target.value) } : x)) };
+                            setForm(next);
+                            tripValidation.handleFieldChange(`despesas.${i}.valor`, next, [`despesas.${i}.descricao`]);
+                          }}
+                        />
+                        <Btn sm type="button" className="ef-del" onClick={() => setForm({ ...form, despesas: form.despesas.filter((_, j) => j !== i) })}>×</Btn>
+                      </div>
+                      {rowErr && <span role="alert" className="ef-field-error">{rowErr}</span>}
+                    </div>
+                  );
+                })()
               )}
             </div>
-            <Field label="Observações">
-              <input className="inp" value={form.obs} onChange={(e) => setForm({ ...form, obs: e.target.value })} />
+            <Field label="Observações" error={tripValidation.errorFor('obs')}>
+              <input
+                name="obs"
+                data-field="obs"
+                className="inp"
+                value={form.obs}
+                onBlur={() => tripValidation.handleFieldBlur('obs', form)}
+                onChange={(e) => {
+                  const next = { ...form, obs: e.target.value };
+                  setForm(next);
+                  tripValidation.handleFieldChange('obs', next);
+                }}
+              />
             </Field>
             <FormActions onCancel={close} label={editingId ? 'Salvar alterações' : 'Salvar viagem'} v="primary" />
           </form>

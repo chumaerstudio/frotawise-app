@@ -16,15 +16,31 @@ import {
 } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { useAuth } from '@/hooks/useAuth';
-import { APP_VERSION, CATEGORIAS_MANUTENCAO, SCHEMA_VERSION, formatNumber } from '@/services/api';
+import {
+  APP_VERSION,
+  CATEGORIAS_MANUTENCAO,
+  SCHEMA_VERSION,
+  formatMaintenanceCategory,
+  formatNumber,
+  sameMaintenanceCategory,
+} from '@/services/api';
 import { findTireRule, normMedida, normTxt } from '@/services/pneusService';
-import { Btn, Chip, Empty, Field, SectionHead, cx } from '@/components/ui';
+import { Btn, Chip, Empty, Field, FormErrorBanner, SectionHead, cx } from '@/components/ui';
 import { CentroCusto, RegraManutencaoPreventiva, RegraModeloPneu } from '@/types/frotawise';
 import { httpClient } from '@/lib/http/client';
 import { normalizarViagens } from '@/services/viagensService';
 import { normalizarMultas } from '@/services/multasService';
 import { normalizarCustosFixos } from '@/services/custosFixosService';
 import { friendlyError } from '@/lib/errors';
+import { useFormValidation } from '@/hooks/useFormValidation';
+import {
+  normalizeMaintenanceCategory,
+  validateCnpj,
+  validateInteger,
+  validateMaintenanceCategory,
+  validateOptionalMaxLength,
+  validateRequiredText,
+} from '@/lib/validation';
 
 export default function MalhaPneusConfigPage() {
   const {
@@ -91,14 +107,259 @@ export default function MalhaPneusConfigPage() {
     peca: '',
     km: '',
   });
+  const [editingCentroMaintRuleId, setEditingCentroMaintRuleId] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
 
   const r = company.regrasPneus;
-  const setRule = (k: 'kmEstocar' | 'kmRecapar' | 'kmSucatear', v: string) =>
-    setCompany({ ...company, regrasPneus: { ...r, [k]: Number(v) || 0 } });
+
+  const companyAdminValidation = useFormValidation<{ nomeEmpresa: string; cnpj: string }>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const nome = draft.nomeEmpresa.trim();
+      if (!nome) errs.nomeEmpresa = 'Informe o nome da empresa.';
+      else if (nome.length < 2) errs.nomeEmpresa = 'O nome da empresa deve ter pelo menos 2 caracteres.';
+      else if (nome.length > 255) errs.nomeEmpresa = 'O nome da empresa excede o limite de 255 caracteres.';
+      const cnpjErr = validateCnpj(draft.cnpj);
+      if (cnpjErr) errs.cnpj = cnpjErr;
+      return errs;
+    },
+    { fieldOrder: ['nomeEmpresa', 'cnpj'] }
+  );
+
+  const generalTireRulesValidation = useFormValidation<{
+    kmEstocar: string;
+    kmRecapar: string;
+    kmSucatear: string;
+    alertaProximidadeKm: string;
+  }>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const e1 = validateInteger(draft.kmEstocar, { required: true, min: 0, max: 10_000_000, label: 'KM para estocar' });
+      if (e1) errs.kmEstocar = e1;
+      const e2 = validateInteger(draft.kmRecapar, { required: true, min: 0, max: 10_000_000, label: 'KM para recapar' });
+      if (e2) errs.kmRecapar = e2;
+      const e3 = validateInteger(draft.kmSucatear, { required: true, min: 0, max: 10_000_000, label: 'KM para sucatear' });
+      if (e3) errs.kmSucatear = e3;
+      const e4 = validateInteger(draft.alertaProximidadeKm, {
+        required: true,
+        min: 0,
+        max: 500_000,
+        label: 'Antecedência do alerta de pneus (km)',
+      });
+      if (e4) errs.alertaProximidadeKm = e4;
+      return errs;
+    },
+    { fieldOrder: ['kmEstocar', 'kmRecapar', 'kmSucatear', 'alertaProximidadeKm'] }
+  );
+
+  const centroValidation = useFormValidation<typeof centroForm>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const nome = draft.nome.trim();
+      if (!nome) errs.nome = 'Informe o nome do Centro de Custo.';
+      else if (nome.length < 2) errs.nome = 'O nome do Centro de Custo deve ter pelo menos 2 caracteres.';
+      else if (nome.length > 150) errs.nome = 'O nome do Centro de Custo excede o limite de 150 caracteres.';
+      const descErr = validateOptionalMaxLength(draft.descricao, 1000, 'Descrição');
+      if (descErr) errs.descricao = descErr;
+      const eEst = validateInteger(draft.kmEstocar, { required: true, min: 0, max: 10_000_000, label: 'Estocar (km)' });
+      if (eEst) errs.kmEstocar = eEst;
+      const eRec = validateInteger(draft.kmRecapar, { required: true, min: 0, max: 10_000_000, label: 'Recapar (km)' });
+      if (eRec) errs.kmRecapar = eRec;
+      const eSuc = validateInteger(draft.kmSucatear, { required: true, min: 0, max: 10_000_000, label: 'Sucatear (km)' });
+      if (eSuc) errs.kmSucatear = eSuc;
+      const eAP = validateInteger(draft.alertaPneusKm, { required: true, min: 0, max: 500_000, label: 'Alertar antes (km)' });
+      if (eAP) errs.alertaPneusKm = eAP;
+      const eAM = validateInteger(draft.alertaPreventivaKm, {
+        required: true,
+        min: 0,
+        max: 500_000,
+        label: 'Antecedência de alerta de manutenção (km)',
+      });
+      if (eAM) errs.alertaPreventivaKm = eAM;
+      return errs;
+    },
+    {
+      fieldOrder: ['nome', 'descricao', 'kmEstocar', 'kmRecapar', 'kmSucatear', 'alertaPneusKm', 'alertaPreventivaKm'],
+      fieldAliases: {
+        'regrasPneus.kmEstocar': 'kmEstocar',
+        'regrasPneus.kmRecapar': 'kmRecapar',
+        'regrasPneus.kmSucatear': 'kmSucatear',
+        'regrasPneus.alertaProximidadeKm': 'alertaPneusKm',
+        kmAlertaPreventiva: 'alertaPreventivaKm',
+      },
+    }
+  );
+
+  const centroTireValidation = useFormValidation<typeof centroTireRule>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const mErr = validateRequiredText(draft.marca, 'Informe a marca ou modelo do pneu.', {
+        maxLength: 150,
+        label: 'Marca / modelo',
+      });
+      if (mErr) errs.marca = mErr;
+      const medErr = validateOptionalMaxLength(draft.medida, 80, 'Medida');
+      if (medErr) errs.medida = medErr;
+      const fields: Array<['km1' | 'km2' | 'km3' | 'kmSucata', string]> = [
+        ['km1', '1º ciclo (km)'],
+        ['km2', '2º ciclo (km)'],
+        ['km3', '3º ciclo (km)'],
+        ['kmSucata', 'Sucata (km)'],
+      ];
+      for (const [key, label] of fields) {
+        const err = validateInteger(draft[key], { min: 0, max: 10_000_000, label });
+        if (err) errs[key] = err;
+      }
+      if (!errs.km1 && !errs.km2 && !errs.km3 && !errs.kmSucata) {
+        const nums = [
+          Number(draft.km1) || 0,
+          Number(draft.km2) || 0,
+          Number(draft.km3) || 0,
+          Number(draft.kmSucata) || 0,
+        ];
+        if (!nums.some((n) => n > 0)) {
+          errs.km1 = 'Informe pelo menos um limite de quilometragem para o pneu.';
+        }
+      }
+      return errs;
+    },
+    { fieldOrder: ['marca', 'medida', 'km1', 'km2', 'km3', 'kmSucata'] }
+  );
+
+  const centroMaintValidation = useFormValidation<typeof centroMaintRule>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const modErr = validateOptionalMaxLength(draft.modelo, 150, 'Modelo do veículo');
+      if (modErr) errs.modelo = modErr;
+      const catErr = validateMaintenanceCategory(draft.categoria);
+      if (catErr) errs.categoria = catErr;
+      const pecaErr = validateRequiredText(draft.peca, 'Informe a descrição do serviço ou peça.', {
+        maxLength: 150,
+        label: 'Descrição do serviço / peça',
+      });
+      if (pecaErr) errs.peca = pecaErr;
+      const kmErr = validateInteger(draft.km, {
+        required: true,
+        min: 1,
+        max: 10_000_000,
+        label: 'Intervalo da preventiva (km)',
+        requiredMessage: 'Informe o intervalo de quilometragem da manutenção preventiva.',
+      });
+      if (kmErr) errs.km = kmErr;
+      return errs;
+    },
+    { fieldOrder: ['modelo', 'categoria', 'peca', 'km'] }
+  );
+
+  const malhaValidation = useFormValidation<typeof emptyRule>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const mErr = validateRequiredText(draft.marca, 'Informe o modelo/marca do pneu.');
+      if (mErr) errs.marca = mErr;
+      if (liveMode) {
+        const medErr = validateRequiredText(draft.medida, 'Informe o tamanho/medida do pneu.');
+        if (medErr) errs.medida = medErr;
+      }
+      const kmKeys: Array<['km1' | 'km2' | 'km3' | 'kmSucata', string]> = [
+        ['km1', '1ª Recapagem (km)'],
+        ['km2', '2ª Recapagem (km)'],
+        ['km3', '3ª Recapagem (km)'],
+        ['kmSucata', 'Sucata (km)'],
+      ];
+      for (const [key, label] of kmKeys) {
+        const err = validateInteger(draft[key], { min: 0, max: 10_000_000, label });
+        if (err) errs[key] = err;
+      }
+      if (!errs.km1 && !errs.km2 && !errs.km3 && !errs.kmSucata) {
+        const entries: Array<['km1' | 'km2' | 'km3' | 'kmSucata', number]> = [
+          ['km1', Number(draft.km1) || 0],
+          ['km2', Number(draft.km2) || 0],
+          ['km3', Number(draft.km3) || 0],
+          ['kmSucata', Number(draft.kmSucata) || 0],
+        ];
+        const positive = entries.filter(([, val]) => val > 0);
+        if (positive.length === 0) {
+          errs.km1 = 'Informe ao menos uma quilometragem para a regra.';
+        } else {
+          for (let i = 1; i < positive.length; i += 1) {
+            if (positive[i][1] <= positive[i - 1][1]) {
+              errs[positive[i][0]] = 'As quilometragens devem crescer: 1ª < 2ª < 3ª recapagem < sucata.';
+              break;
+            }
+          }
+        }
+      }
+      const lista = company.regrasModelos || [];
+      if (
+        !errs.marca &&
+        !errs.medida &&
+        lista.some(
+          (rg) =>
+            rg.id !== editingRuleId &&
+            normTxt(rg.marca) === normTxt(draft.marca) &&
+            normMedida(rg.medida) === normMedida(draft.medida)
+        )
+      ) {
+        errs.marca = 'Já existe uma regra para este modelo e tamanho. Edite a existente.';
+      }
+      return errs;
+    },
+    { fieldOrder: ['marca', 'medida', 'km1', 'km2', 'km3', 'kmSucata'] }
+  );
+
+  const maintRuleValidation = useFormValidation<typeof emptyMRule>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      if (liveMode && !draft.modelo.trim()) {
+        errs.modelo = 'Selecione o modelo do veículo para a regra preventiva.';
+      }
+      const catErr = validateMaintenanceCategory(draft.categoria);
+      if (catErr) errs.categoria = catErr;
+      const pecaErr = validateRequiredText(draft.peca, 'Informe a descrição do serviço ou peça.');
+      if (pecaErr) errs.peca = pecaErr;
+      const kmErr = validateInteger(draft.km, {
+        required: true,
+        min: 1,
+        max: 10_000_000,
+        label: 'Intervalo da preventiva (km)',
+        requiredMessage: 'Informe o intervalo de quilometragem da manutenção preventiva.',
+      });
+      if (kmErr) errs.km = kmErr;
+      if (!errs.categoria && !errs.peca) {
+        const lista = company.regrasManutencao || [];
+        const catNorm = normalizeMaintenanceCategory(draft.categoria);
+        if (
+          lista.some(
+            (rg) =>
+              rg.id !== editingMaintRuleId &&
+              sameMaintenanceCategory(rg.categoria, catNorm) &&
+              normTxt(rg.peca) === normTxt(draft.peca) &&
+              normTxt(rg.modelo) === normTxt(draft.modelo)
+          )
+        ) {
+          errs.peca = 'Já existe uma regra preventiva para este modelo, categoria e serviço.';
+        }
+      }
+      return errs;
+    },
+    { fieldOrder: ['modelo', 'categoria', 'peca', 'km'] }
+  );
+
+  const setRule = (k: 'kmEstocar' | 'kmRecapar' | 'kmSucatear', v: string) => {
+    const nextRules = { ...r, [k]: Number(v) || 0 };
+    setCompany({ ...company, regrasPneus: nextRules });
+    generalTireRulesValidation.handleFieldChange(k, {
+      kmEstocar: k === 'kmEstocar' ? v : String(r.kmEstocar ?? ''),
+      kmRecapar: k === 'kmRecapar' ? v : String(r.kmRecapar ?? ''),
+      kmSucatear: k === 'kmSucatear' ? v : String(r.kmSucatear ?? ''),
+      alertaProximidadeKm: String(r.alertaProximidadeKm ?? 0),
+    });
+  };
 
   const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !canExportBackup) return;
+    setImportError(null);
     if (liveMode) {
       showToast('Para importar informações, utilize uma planilha CSV ou XLSX.', 'warning');
       return;
@@ -117,7 +378,9 @@ export default function MalhaPneusConfigPage() {
         if (Array.isArray(p.custosFixos)) setCustosFixos(normalizarCustosFixos(p.custosFixos));
         showToast('Backup restaurado com sucesso!');
       } catch {
-        showToast('Arquivo inválido. Selecione um backup .json válido do ManagerWise.', 'error');
+        const msg = 'Arquivo inválido. Selecione um backup .json válido do ManagerWise.';
+        setImportError(msg);
+        showToast(msg, 'error');
       }
     };
     reader.readAsText(file);
@@ -129,6 +392,7 @@ export default function MalhaPneusConfigPage() {
     e.target.value = '';
     if (!file || !canImportData) return;
     if (importing) return;
+    setImportError(null);
     setImporting(true);
     try {
       const form = new FormData();
@@ -140,7 +404,9 @@ export default function MalhaPneusConfigPage() {
       await revalidarSessao();
       window.location.reload();
     } catch (error: unknown) {
-      showToast(friendlyError(error, 'Não foi possível importar a planilha.'), 'error');
+      const msg = friendlyError(error, 'Não foi possível importar a planilha.');
+      setImportError(msg);
+      showToast(msg, 'error');
     } finally {
       setImporting(false);
     }
@@ -160,22 +426,46 @@ export default function MalhaPneusConfigPage() {
     }
   };
 
-  const handleSaveCompanyAdmin = () => {
+  const handleSaveCompanyAdmin = (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!canManageCompanySettings) return;
+    if (!companyAdminValidation.validateAll({ nomeEmpresa: company.nomeEmpresa, cnpj: company.cnpj || '' })) {
+      showToast('Corrija os campos destacados antes de salvar os dados da empresa.', 'error');
+      return;
+    }
     return runLiveMutation(
       'put',
       '/empresa/config',
       {
-        nomeEmpresa: company.nomeEmpresa,
-        cnpj: company.cnpj,
+        nomeEmpresa: company.nomeEmpresa.trim(),
+        cnpj: (company.cnpj || '').trim(),
         logoUrl: company.logoUrl,
       },
-      'Configurações administrativas da empresa salvas.'
+      'Configurações administrativas da empresa salvas.',
+      undefined,
+      undefined,
+      {
+        onError: (err) => {
+          companyAdminValidation.applyServerError(err);
+        },
+      }
     );
   };
 
-  const handleSaveOperationalTireRules = () => {
+  const handleSaveOperationalTireRules = (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!canManageTireRules) return;
+    if (
+      !generalTireRulesValidation.validateAll({
+        kmEstocar: String(company.regrasPneus.kmEstocar ?? ''),
+        kmRecapar: String(company.regrasPneus.kmRecapar ?? ''),
+        kmSucatear: String(company.regrasPneus.kmSucatear ?? ''),
+        alertaProximidadeKm: String(company.regrasPneus.alertaProximidadeKm ?? 0),
+      })
+    ) {
+      showToast('Corrija os campos destacados antes de salvar as regras gerais de pneus.', 'error');
+      return;
+    }
     return runLiveMutation(
       'put',
       '/empresa/regras-pneus',
@@ -188,7 +478,14 @@ export default function MalhaPneusConfigPage() {
         msgSucatear: company.regrasPneus.msgSucatear || '',
         alertaProximidadeKm: Math.max(0, Number(company.regrasPneus.alertaProximidadeKm) || 0),
       },
-      'Regras gerais de pneus salvas.'
+      'Regras gerais de pneus salvas.',
+      undefined,
+      undefined,
+      {
+        onError: (err) => {
+          generalTireRulesValidation.applyServerError(err);
+        },
+      }
     );
   };
 
@@ -199,6 +496,7 @@ export default function MalhaPneusConfigPage() {
 
   const resetCentroForm = () => {
     setEditingCentroId(null);
+    setEditingCentroMaintRuleId(null);
     setCentroForm({
       nome: '',
       descricao: '',
@@ -210,13 +508,19 @@ export default function MalhaPneusConfigPage() {
     });
     setCentroTireRule({ marca: '', medida: '', km1: '', km2: '', km3: '', kmSucata: '' });
     setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
+    centroValidation.resetValidation();
+    centroTireValidation.resetValidation();
+    centroMaintValidation.resetValidation();
   };
 
   const saveCentro = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!canManageCostCenters) return;
+    if (!centroValidation.validateAll(centroForm)) {
+      showToast('Corrija os campos destacados antes de salvar o Centro de Custo.', 'error');
+      return;
+    }
     const nome = centroForm.nome.trim();
-    if (!nome) return;
     const current = (company.centrosCusto || []).find((item) => item.id === editingCentroId);
     const regrasPayload = {
       kmEstocar: Math.max(0, Number(centroForm.kmEstocar) || 0),
@@ -241,16 +545,23 @@ export default function MalhaPneusConfigPage() {
             'patch',
             `/centros-custo/${current.id}`,
             payload,
-            'Centro de Custo atualizado.'
+            'Centro de Custo atualizado.',
+            undefined,
+            undefined,
+            { onError: (err) => centroValidation.applyServerError(err) }
           )
         : await runLiveRequest<CentroCusto>(
             'post',
             '/centros-custo',
             payload,
-            'Centro de Custo cadastrado.'
+            'Centro de Custo cadastrado.',
+            undefined,
+            undefined,
+            { onError: (err) => centroValidation.applyServerError(err) }
           );
       if (saved?.id) {
         setEditingCentroId(saved.id);
+        centroValidation.resetValidation();
       }
       return;
     }
@@ -270,10 +581,16 @@ export default function MalhaPneusConfigPage() {
       : [...(company.centrosCusto || []), centro];
     persistCentrosDemo(next, current ? 'Centro de Custo atualizado.' : 'Centro de Custo cadastrado.');
     setEditingCentroId(centro.id);
+    centroValidation.resetValidation();
   };
 
   const editCentro = (centro: CentroCusto) => {
     setEditingCentroId(centro.id);
+    setEditingCentroMaintRuleId(null);
+    setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
+    centroValidation.resetValidation();
+    centroTireValidation.resetValidation();
+    centroMaintValidation.resetValidation();
     setCentroForm({
       nome: centro.nome,
       descricao: centro.descricao || '',
@@ -302,7 +619,11 @@ export default function MalhaPneusConfigPage() {
     event.preventDefault();
     if (!canManageCostCenters) return;
     const centro = (company.centrosCusto || []).find((item) => item.id === editingCentroId);
-    if (!centro || !centroTireRule.marca.trim()) return;
+    if (!centro) return;
+    if (!centroTireValidation.validateAll(centroTireRule)) {
+      showToast('Corrija os campos destacados antes de adicionar a regra de pneu.', 'error');
+      return;
+    }
     const payload = {
       marca: centroTireRule.marca.trim(),
       medida: centroTireRule.medida.trim(),
@@ -311,18 +632,20 @@ export default function MalhaPneusConfigPage() {
       km3: Number(centroTireRule.km3) || 0,
       kmSucata: Number(centroTireRule.kmSucata) || 0,
     };
-    if (![payload.km1, payload.km2, payload.km3, payload.kmSucata].some((value) => value > 0)) {
-      showToast('Informe pelo menos um limite de quilometragem para o pneu.', 'warning');
-      return;
-    }
     if (liveMode) {
       const ok = await runLiveMutation(
         'post',
         `/centros-custo/${centro.id}/regras-pneus`,
         payload,
-        'Regra de pneu vinculada ao Centro de Custo.'
+        'Regra de pneu vinculada ao Centro de Custo.',
+        undefined,
+        undefined,
+        { onError: (err) => centroTireValidation.applyServerError(err) }
       );
-      if (ok) setCentroTireRule({ marca: '', medida: '', km1: '', km2: '', km3: '', kmSucata: '' });
+      if (ok) {
+        setCentroTireRule({ marca: '', medida: '', km1: '', km2: '', km3: '', kmSucata: '' });
+        centroTireValidation.resetValidation();
+      }
       return;
     }
     const item: RegraModeloPneu = { id: `ccp-${Date.now()}`, ...payload };
@@ -331,6 +654,7 @@ export default function MalhaPneusConfigPage() {
     );
     persistCentrosDemo(next, 'Regra de pneu vinculada ao Centro de Custo.');
     setCentroTireRule({ marca: '', medida: '', km1: '', km2: '', km3: '', kmSucata: '' });
+    centroTireValidation.resetValidation();
   };
 
   const removeCentroTireRule = async (centroId: string, ruleId: string) => {
@@ -356,30 +680,73 @@ export default function MalhaPneusConfigPage() {
     event.preventDefault();
     if (!canManageCostCenters) return;
     const centro = (company.centrosCusto || []).find((item) => item.id === editingCentroId);
-    if (!centro || !centroMaintRule.categoria || !centroMaintRule.peca.trim() || !(Number(centroMaintRule.km) > 0))
+    if (!centro) return;
+    if (!centroMaintValidation.validateAll(centroMaintRule)) {
+      showToast('Corrija os campos destacados antes de salvar a regra preventiva.', 'error');
       return;
+    }
     const payload = {
       modelo: centroMaintRule.modelo.trim(),
-      categoria: centroMaintRule.categoria,
+      categoria: normalizeMaintenanceCategory(centroMaintRule.categoria),
       peca: centroMaintRule.peca.trim(),
       km: Math.round(Number(centroMaintRule.km)),
     };
+    const isEdit = Boolean(editingCentroMaintRuleId);
     if (liveMode) {
       const ok = await runLiveMutation(
-        'post',
-        `/centros-custo/${centro.id}/regras-preventivas`,
+        isEdit ? 'put' : 'post',
+        isEdit
+          ? `/centros-custo/${centro.id}/regras-preventivas/${editingCentroMaintRuleId}`
+          : `/centros-custo/${centro.id}/regras-preventivas`,
         payload,
-        'Regra de manutenção vinculada ao Centro de Custo.'
+        isEdit
+          ? 'Regra preventiva do Centro de Custo atualizada.'
+          : 'Regra de manutenção vinculada ao Centro de Custo.',
+        undefined,
+        undefined,
+        { onError: (err) => centroMaintValidation.applyServerError(err) }
       );
-      if (ok) setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
+      if (ok) {
+        setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
+        setEditingCentroMaintRuleId(null);
+        centroMaintValidation.resetValidation();
+      }
       return;
     }
-    const item: RegraManutencaoPreventiva = { id: `ccm-${Date.now()}`, ...payload };
+    const item: RegraManutencaoPreventiva = {
+      id: editingCentroMaintRuleId || `ccm-${Date.now()}`,
+      ...payload,
+    };
     const next = (company.centrosCusto || []).map((c) =>
-      c.id === centro.id ? { ...c, regrasManutencao: [...c.regrasManutencao, item] } : c
+      c.id === centro.id
+        ? {
+            ...c,
+            regrasManutencao: isEdit
+              ? c.regrasManutencao.map((rItem) => (rItem.id === item.id ? item : rItem))
+              : [...c.regrasManutencao, item],
+          }
+        : c
     );
-    persistCentrosDemo(next, 'Regra de manutenção vinculada ao Centro de Custo.');
+    persistCentrosDemo(
+      next,
+      isEdit
+        ? 'Regra preventiva do Centro de Custo atualizada.'
+        : 'Regra de manutenção vinculada ao Centro de Custo.'
+    );
     setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
+    setEditingCentroMaintRuleId(null);
+    centroMaintValidation.resetValidation();
+  };
+
+  const handleEditCentroMaintRule = (rule: RegraManutencaoPreventiva) => {
+    setEditingCentroMaintRuleId(rule.id);
+    centroMaintValidation.resetValidation();
+    setCentroMaintRule({
+      modelo: rule.modelo || '',
+      categoria: formatMaintenanceCategory(rule.categoria),
+      peca: rule.peca,
+      km: String(rule.km),
+    });
   };
 
   const removeCentroMaintRule = async (centroId: string, ruleId: string) => {
@@ -391,6 +758,10 @@ export default function MalhaPneusConfigPage() {
         undefined,
         'Regra preventiva removida.'
       );
+      if (editingCentroMaintRuleId === ruleId) {
+        setEditingCentroMaintRuleId(null);
+        setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
+      }
       return;
     }
     const next = (company.centrosCusto || []).map((c) =>
@@ -398,6 +769,10 @@ export default function MalhaPneusConfigPage() {
         ? { ...c, regrasManutencao: c.regrasManutencao.filter((item) => item.id !== ruleId) }
         : c
     );
+    if (editingCentroMaintRuleId === ruleId) {
+      setEditingCentroMaintRuleId(null);
+      setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
+    }
     persistCentrosDemo(next, 'Regra preventiva removida.');
   };
 
@@ -420,6 +795,10 @@ export default function MalhaPneusConfigPage() {
   const handleSaveRule = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageMalha) return;
+    if (!malhaValidation.validateAll(ruleForm)) {
+      showToast('Corrija os campos destacados antes de salvar a regra de pneu.', 'error');
+      return;
+    }
     const marca = ruleForm.marca.trim();
     const kms = {
       km1: Number(ruleForm.km1) || 0,
@@ -427,38 +806,12 @@ export default function MalhaPneusConfigPage() {
       km3: Number(ruleForm.km3) || 0,
       kmSucata: Number(ruleForm.kmSucata) || 0,
     };
-    if (!marca) return;
-    if (liveMode && !ruleForm.medida.trim()) {
-      showToast('Informe a medida específica do pneu.', 'warning');
-      return;
-    }
-    const preenchidos = [kms.km1, kms.km2, kms.km3, kms.kmSucata].filter((n) => n > 0);
-    if (preenchidos.length === 0) {
-      showToast('Informe ao menos uma quilometragem para a regra.', 'error');
-      return;
-    }
-    if (preenchidos.some((n, i) => i > 0 && n <= preenchidos[i - 1])) {
-      showToast('As quilometragens devem crescer: 1ª < 2ª < 3ª recapagem < sucata.', 'error');
-      return;
-    }
     const item: RegraModeloPneu = {
       id: editingRuleId || 'rg-' + Date.now(),
       marca,
       medida: ruleForm.medida.trim(),
       ...kms,
     };
-    const lista = company.regrasModelos || [];
-    if (
-      lista.some(
-        (rg) =>
-          rg.id !== item.id &&
-          normTxt(rg.marca) === normTxt(item.marca) &&
-          normMedida(rg.medida) === normMedida(item.medida)
-      )
-    ) {
-      showToast('Já existe uma regra para este modelo e tamanho. Edite a existente.', 'error');
-      return;
-    }
     if (liveMode) {
       void runLiveMutation(
         editingRuleId ? 'put' : 'post',
@@ -471,11 +824,15 @@ export default function MalhaPneusConfigPage() {
           km3: item.km3,
           kmSucata: item.kmSucata,
         },
-        editingRuleId ? 'Regra atualizada.' : 'Regra cadastrada.'
+        editingRuleId ? 'Regra atualizada.' : 'Regra cadastrada.',
+        undefined,
+        undefined,
+        { onError: (err) => malhaValidation.applyServerError(err) }
       ).then((ok) => {
         if (ok) {
           setRuleForm(emptyRule);
           setEditingRuleId(null);
+          malhaValidation.resetValidation();
         }
       });
       return;
@@ -493,10 +850,12 @@ export default function MalhaPneusConfigPage() {
     );
     setRuleForm(emptyRule);
     setEditingRuleId(null);
+    malhaValidation.resetValidation();
   };
 
   const handleEditRule = (rg: RegraModeloPneu) => {
     setEditingRuleId(rg.id);
+    malhaValidation.resetValidation();
     setRuleForm({
       marca: rg.marca,
       medida: rg.medida || '',
@@ -517,6 +876,7 @@ export default function MalhaPneusConfigPage() {
     if (editingRuleId === rg.id) {
       setEditingRuleId(null);
       setRuleForm(emptyRule);
+      malhaValidation.resetValidation();
     }
     showToast('Regra removida.');
   };
@@ -524,46 +884,33 @@ export default function MalhaPneusConfigPage() {
   const handleSaveMaintRule = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManagePreventiveRules) return;
+    if (!maintRuleValidation.validateAll(maintRuleForm)) {
+      showToast('Corrija os campos destacados antes de salvar a regra preventiva.', 'error');
+      return;
+    }
     const peca = maintRuleForm.peca.trim();
     const km = Math.round(Number(maintRuleForm.km));
-    if (!maintRuleForm.categoria || !peca || !(km > 0)) return;
     const item: RegraManutencaoPreventiva = {
       id: editingMaintRuleId || 'rm-' + Date.now(),
-      modelo: maintRuleForm.modelo || '',
-      categoria: maintRuleForm.categoria,
+      modelo: maintRuleForm.modelo.trim() || '',
+      categoria: normalizeMaintenanceCategory(maintRuleForm.categoria),
       peca,
       km,
     };
-    const lista = company.regrasManutencao || [];
-    if (
-      lista.some(
-        (rg) =>
-          rg.id !== item.id &&
-          rg.categoria === item.categoria &&
-          normTxt(rg.peca) === normTxt(item.peca) &&
-          normTxt(rg.modelo) === normTxt(item.modelo)
-      )
-    ) {
-      showToast(
-        'Já existe um limite para este modelo, categoria e serviço. Edite o existente.',
-        'error'
-      );
-      return;
-    }
     if (liveMode) {
-      if (!item.modelo.trim()) {
-        showToast('Informe o modelo específico para a regra preventiva.', 'warning');
-        return;
-      }
       void runLiveMutation(
         editingMaintRuleId ? 'put' : 'post',
         editingMaintRuleId ? `/preventivas/regras/${editingMaintRuleId}` : '/preventivas/regras',
         { modelo: item.modelo, categoria: item.categoria, peca: item.peca, km: item.km },
-        editingMaintRuleId ? 'Regra preventiva atualizada.' : 'Regra preventiva cadastrada.'
+        editingMaintRuleId ? 'Regra preventiva atualizada.' : 'Regra preventiva cadastrada.',
+        undefined,
+        undefined,
+        { onError: (err) => maintRuleValidation.applyServerError(err) }
       ).then((ok) => {
         if (ok) {
           setMaintRuleForm(emptyMRule);
           setEditingMaintRuleId(null);
+          maintRuleValidation.resetValidation();
         }
       });
       return;
@@ -581,13 +928,15 @@ export default function MalhaPneusConfigPage() {
     );
     setMaintRuleForm(emptyMRule);
     setEditingMaintRuleId(null);
+    maintRuleValidation.resetValidation();
   };
 
   const handleEditMaintRule = (rg: RegraManutencaoPreventiva) => {
     setEditingMaintRuleId(rg.id);
+    maintRuleValidation.resetValidation();
     setMaintRuleForm({
       modelo: rg.modelo || '',
-      categoria: rg.categoria,
+      categoria: formatMaintenanceCategory(rg.categoria),
       peca: rg.peca,
       km: String(rg.km),
     });
@@ -604,6 +953,7 @@ export default function MalhaPneusConfigPage() {
     if (editingMaintRuleId === rg.id) {
       setEditingMaintRuleId(null);
       setMaintRuleForm(emptyMRule);
+      maintRuleValidation.resetValidation();
     }
     showToast('Limite removido.');
   };
@@ -644,7 +994,10 @@ export default function MalhaPneusConfigPage() {
 
       {/* BLOCO 1: Configurações administrativas da empresa (ADMIN edita, DIRETOR visualiza, OPERADOR não vê) */}
       {canViewCompanySettings && (
-        <div
+        <form
+          ref={companyAdminValidation.formRef}
+          noValidate
+          onSubmit={handleSaveCompanyAdmin}
           id="config-empresa"
           className="card p-6 space-y-4 ef-rise ef-scroll-anchor"
         >
@@ -667,21 +1020,52 @@ export default function MalhaPneusConfigPage() {
               <Chip tone="gray">Somente visualização</Chip>
             )}
           </div>
+          <FormErrorBanner message={companyAdminValidation.formError} />
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <Field label="Nome da empresa">
+            <Field label="Nome da empresa" error={companyAdminValidation.errorFor('nomeEmpresa')}>
               <input
+                name="nomeEmpresa"
+                data-field="nomeEmpresa"
                 className="inp"
                 disabled={!canManageCompanySettings}
                 value={company.nomeEmpresa}
-                onChange={(e) => setCompany({ ...company, nomeEmpresa: e.target.value })}
+                onBlur={() =>
+                  companyAdminValidation.handleFieldBlur('nomeEmpresa', {
+                    nomeEmpresa: company.nomeEmpresa,
+                    cnpj: company.cnpj || '',
+                  })
+                }
+                onChange={(e) => {
+                  const nomeEmpresa = e.target.value;
+                  setCompany({ ...company, nomeEmpresa });
+                  companyAdminValidation.handleFieldChange('nomeEmpresa', {
+                    nomeEmpresa,
+                    cnpj: company.cnpj || '',
+                  });
+                }}
               />
             </Field>
-            <Field label="CNPJ">
+            <Field label="CNPJ" error={companyAdminValidation.errorFor('cnpj')}>
               <input
+                name="cnpj"
+                data-field="cnpj"
                 className="inp mono"
                 disabled={!canManageCompanySettings}
                 value={company.cnpj || ''}
-                onChange={(e) => setCompany({ ...company, cnpj: e.target.value })}
+                onBlur={() =>
+                  companyAdminValidation.handleFieldBlur('cnpj', {
+                    nomeEmpresa: company.nomeEmpresa,
+                    cnpj: company.cnpj || '',
+                  })
+                }
+                onChange={(e) => {
+                  const cnpj = e.target.value;
+                  setCompany({ ...company, cnpj });
+                  companyAdminValidation.handleFieldChange('cnpj', {
+                    nomeEmpresa: company.nomeEmpresa,
+                    cnpj,
+                  });
+                }}
               />
             </Field>
           </div>
@@ -709,6 +1093,7 @@ export default function MalhaPneusConfigPage() {
                     />
                   </div>
                   <Btn
+                    type="button"
                     sm
                     onClick={() => {
                       setCompany((p) => ({ ...p, logoUrl: '' }));
@@ -726,9 +1111,9 @@ export default function MalhaPneusConfigPage() {
               {liveMode && (
                 <div>
                   <Btn
+                    type="submit"
                     v="primary"
                     loading={pendingMutationCount > 0}
-                    onClick={handleSaveCompanyAdmin}
                     loadingLabel="Salvando…"
                   >
                     Salvar dados da empresa
@@ -737,12 +1122,15 @@ export default function MalhaPneusConfigPage() {
               )}
             </div>
           )}
-        </div>
+        </form>
       )}
 
       {/* BLOCO 2: Regras operacionais gerais de pneus + Backup/Importação */}
       <div className={showBackupOrImport ? 'ef-g-2' : ''}>
-        <div
+        <form
+          ref={generalTireRulesValidation.formRef}
+          noValidate
+          onSubmit={handleSaveOperationalTireRules}
           id="config-regras-gerais"
           className="card p-6 space-y-4 ef-rise ef-scroll-anchor"
         >
@@ -763,64 +1151,115 @@ export default function MalhaPneusConfigPage() {
             </div>
             {!canManageTireRules && <Chip tone="gray">Somente visualização</Chip>}
           </div>
+          <FormErrorBanner message={generalTireRulesValidation.formError} />
           <div className="grid grid-cols-3 gap-3">
-            <Field label="KM para estocar">
+            <Field label="KM para estocar" error={generalTireRulesValidation.errorFor('kmEstocar')}>
               <input
+                name="kmEstocar"
+                data-field="kmEstocar"
                 type="number"
                 min="0"
                 disabled={!canManageTireRules}
                 className="inp mono"
                 value={r.kmEstocar}
+                onBlur={() =>
+                  generalTireRulesValidation.handleFieldBlur('kmEstocar', {
+                    kmEstocar: String(r.kmEstocar ?? ''),
+                    kmRecapar: String(r.kmRecapar ?? ''),
+                    kmSucatear: String(r.kmSucatear ?? ''),
+                    alertaProximidadeKm: String(r.alertaProximidadeKm ?? 0),
+                  })
+                }
                 onChange={(e) => setRule('kmEstocar', e.target.value)}
               />
             </Field>
-            <Field label="KM para recapar">
+            <Field label="KM para recapar" error={generalTireRulesValidation.errorFor('kmRecapar')}>
               <input
+                name="kmRecapar"
+                data-field="kmRecapar"
                 type="number"
                 min="0"
                 disabled={!canManageTireRules}
                 className="inp mono"
                 value={r.kmRecapar}
+                onBlur={() =>
+                  generalTireRulesValidation.handleFieldBlur('kmRecapar', {
+                    kmEstocar: String(r.kmEstocar ?? ''),
+                    kmRecapar: String(r.kmRecapar ?? ''),
+                    kmSucatear: String(r.kmSucatear ?? ''),
+                    alertaProximidadeKm: String(r.alertaProximidadeKm ?? 0),
+                  })
+                }
                 onChange={(e) => setRule('kmRecapar', e.target.value)}
               />
             </Field>
-            <Field label="KM para sucatear">
+            <Field label="KM para sucatear" error={generalTireRulesValidation.errorFor('kmSucatear')}>
               <input
+                name="kmSucatear"
+                data-field="kmSucatear"
                 type="number"
                 min="0"
                 disabled={!canManageTireRules}
                 className="inp mono"
                 value={r.kmSucatear}
+                onBlur={() =>
+                  generalTireRulesValidation.handleFieldBlur('kmSucatear', {
+                    kmEstocar: String(r.kmEstocar ?? ''),
+                    kmRecapar: String(r.kmRecapar ?? ''),
+                    kmSucatear: String(r.kmSucatear ?? ''),
+                    alertaProximidadeKm: String(r.alertaProximidadeKm ?? 0),
+                  })
+                }
                 onChange={(e) => setRule('kmSucatear', e.target.value)}
               />
             </Field>
           </div>
-          <Field label="Antecedência do alerta de pneus (km)">
+          <Field
+            label="Antecedência do alerta de pneus (km)"
+            error={generalTireRulesValidation.errorFor('alertaProximidadeKm')}
+          >
             <input
+              name="alertaProximidadeKm"
+              data-field="alertaProximidadeKm"
               type="number"
               min="0"
               disabled={!canManageTireRules}
               className="inp mono"
               value={r.alertaProximidadeKm || 0}
-              onChange={(e) =>
-                setCompany({
-                  ...company,
-                  regrasPneus: { ...r, alertaProximidadeKm: Number(e.target.value) || 0 },
+              onBlur={() =>
+                generalTireRulesValidation.handleFieldBlur('alertaProximidadeKm', {
+                  kmEstocar: String(r.kmEstocar ?? ''),
+                  kmRecapar: String(r.kmRecapar ?? ''),
+                  kmSucatear: String(r.kmSucatear ?? ''),
+                  alertaProximidadeKm: String(r.alertaProximidadeKm ?? 0),
                 })
               }
+              onChange={(e) => {
+                const raw = e.target.value;
+                setCompany({
+                  ...company,
+                  regrasPneus: { ...r, alertaProximidadeKm: Number(raw) || 0 },
+                });
+                generalTireRulesValidation.handleFieldChange('alertaProximidadeKm', {
+                  kmEstocar: String(r.kmEstocar ?? ''),
+                  kmRecapar: String(r.kmRecapar ?? ''),
+                  kmSucatear: String(r.kmSucatear ?? ''),
+                  alertaProximidadeKm: raw,
+                });
+              }}
             />
           </Field>
           {liveMode && canManageTireRules && (
             <Btn
+              type="submit"
               v="primary"
               loading={pendingMutationCount > 0}
-              onClick={handleSaveOperationalTireRules}
               loadingLabel="Salvando…"
             >
               Salvar regras gerais de pneus
             </Btn>
           )}
-        </div>
+        </form>
 
         {showBackupOrImport && (
           <div
@@ -846,6 +1285,7 @@ export default function MalhaPneusConfigPage() {
                 </p>
               </div>
             </div>
+            <FormErrorBanner message={importError} />
             {canExportBackup && (
               <Btn v="dark" icon={Download} className="w-full ef-py3" onClick={handleExportBackup}>
                 Baixar arquivo de backup
@@ -886,6 +1326,11 @@ export default function MalhaPneusConfigPage() {
       </div>
 
       {/* BLOCO 3: Centros de Custo */}
+      <datalist id="ef-modelos-veiculo">
+        {[...new Set(vehicles.map((v) => v.modelo).filter(Boolean))].map((modelo) => (
+          <option key={modelo} value={modelo} />
+        ))}
+      </datalist>
       <section
         id="config-centros"
         className="card overflow-hidden ef-rise ef-scroll-anchor"
@@ -897,6 +1342,8 @@ export default function MalhaPneusConfigPage() {
         />
         {canManageCostCenters ? (
           <form
+            ref={centroValidation.formRef}
+            noValidate
             onSubmit={saveCentro}
             className="p-5 space-y-4"
             style={{ borderBottom: '1px solid var(--line)' }}
@@ -916,22 +1363,37 @@ export default function MalhaPneusConfigPage() {
                 </Btn>
               )}
             </div>
+            <FormErrorBanner message={centroValidation.formError} />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Nome do Centro de Custo">
+              <Field label="Nome do Centro de Custo" error={centroValidation.errorFor('nome')}>
                 <input
+                  name="nome"
+                  data-field="nome"
                   required
                   className="inp"
                   placeholder="Ex.: Transferência, Distribuição, Operação regional"
                   value={centroForm.nome}
-                  onChange={(e) => setCentroForm({ ...centroForm, nome: e.target.value })}
+                  onBlur={() => centroValidation.handleFieldBlur('nome', centroForm)}
+                  onChange={(e) => {
+                    const next = { ...centroForm, nome: e.target.value };
+                    setCentroForm(next);
+                    centroValidation.handleFieldChange('nome', next);
+                  }}
                 />
               </Field>
-              <Field label="Descrição (opcional)">
+              <Field label="Descrição (opcional)" error={centroValidation.errorFor('descricao')}>
                 <input
+                  name="descricao"
+                  data-field="descricao"
                   className="inp"
                   placeholder="Descrição da operação"
                   value={centroForm.descricao}
-                  onChange={(e) => setCentroForm({ ...centroForm, descricao: e.target.value })}
+                  onBlur={() => centroValidation.handleFieldBlur('descricao', centroForm)}
+                  onChange={(e) => {
+                    const next = { ...centroForm, descricao: e.target.value };
+                    setCentroForm(next);
+                    centroValidation.handleFieldChange('descricao', next);
+                  }}
                 />
               </Field>
             </div>
@@ -940,54 +1402,90 @@ export default function MalhaPneusConfigPage() {
                 Limites gerais de pneus
               </div>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <Field label="Estocar (km)">
+                <Field label="Estocar (km)" error={centroValidation.errorFor('kmEstocar')}>
                   <input
+                    name="kmEstocar"
+                    data-field="kmEstocar"
                     type="number"
                     min="0"
                     className="inp mono"
                     value={centroForm.kmEstocar}
-                    onChange={(e) => setCentroForm({ ...centroForm, kmEstocar: e.target.value })}
+                    onBlur={() => centroValidation.handleFieldBlur('kmEstocar', centroForm)}
+                    onChange={(e) => {
+                      const next = { ...centroForm, kmEstocar: e.target.value };
+                      setCentroForm(next);
+                      centroValidation.handleFieldChange('kmEstocar', next);
+                    }}
                   />
                 </Field>
-                <Field label="Recapar (km)">
+                <Field label="Recapar (km)" error={centroValidation.errorFor('kmRecapar')}>
                   <input
+                    name="kmRecapar"
+                    data-field="kmRecapar"
                     type="number"
                     min="0"
                     className="inp mono"
                     value={centroForm.kmRecapar}
-                    onChange={(e) => setCentroForm({ ...centroForm, kmRecapar: e.target.value })}
+                    onBlur={() => centroValidation.handleFieldBlur('kmRecapar', centroForm)}
+                    onChange={(e) => {
+                      const next = { ...centroForm, kmRecapar: e.target.value };
+                      setCentroForm(next);
+                      centroValidation.handleFieldChange('kmRecapar', next);
+                    }}
                   />
                 </Field>
-                <Field label="Sucatear (km)">
+                <Field label="Sucatear (km)" error={centroValidation.errorFor('kmSucatear')}>
                   <input
+                    name="kmSucatear"
+                    data-field="kmSucatear"
                     type="number"
                     min="0"
                     className="inp mono"
                     value={centroForm.kmSucatear}
-                    onChange={(e) => setCentroForm({ ...centroForm, kmSucatear: e.target.value })}
+                    onBlur={() => centroValidation.handleFieldBlur('kmSucatear', centroForm)}
+                    onChange={(e) => {
+                      const next = { ...centroForm, kmSucatear: e.target.value };
+                      setCentroForm(next);
+                      centroValidation.handleFieldChange('kmSucatear', next);
+                    }}
                   />
                 </Field>
-                <Field label="Alertar antes (km)">
+                <Field label="Alertar antes (km)" error={centroValidation.errorFor('alertaPneusKm')}>
                   <input
+                    name="alertaPneusKm"
+                    data-field="alertaPneusKm"
                     type="number"
                     min="0"
                     className="inp mono"
                     value={centroForm.alertaPneusKm}
-                    onChange={(e) => setCentroForm({ ...centroForm, alertaPneusKm: e.target.value })}
+                    onBlur={() => centroValidation.handleFieldBlur('alertaPneusKm', centroForm)}
+                    onChange={(e) => {
+                      const next = { ...centroForm, alertaPneusKm: e.target.value };
+                      setCentroForm(next);
+                      centroValidation.handleFieldChange('alertaPneusKm', next);
+                    }}
                   />
                 </Field>
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Antecedência de alerta de manutenção (km)">
+              <Field
+                label="Antecedência de alerta de manutenção (km)"
+                error={centroValidation.errorFor('alertaPreventivaKm')}
+              >
                 <input
+                  name="alertaPreventivaKm"
+                  data-field="alertaPreventivaKm"
                   type="number"
                   min="0"
                   className="inp mono"
                   value={centroForm.alertaPreventivaKm}
-                  onChange={(e) =>
-                    setCentroForm({ ...centroForm, alertaPreventivaKm: e.target.value })
-                  }
+                  onBlur={() => centroValidation.handleFieldBlur('alertaPreventivaKm', centroForm)}
+                  onChange={(e) => {
+                    const next = { ...centroForm, alertaPreventivaKm: e.target.value };
+                    setCentroForm(next);
+                    centroValidation.handleFieldChange('alertaPreventivaKm', next);
+                  }}
                 />
               </Field>
             </div>
@@ -1075,74 +1573,107 @@ export default function MalhaPneusConfigPage() {
                             Defina a vida útil e os ciclos de recapagem por marca e medida.
                           </p>
                         </div>
-                        <form onSubmit={addCentroTireRule} className="space-y-2">
-                          <Field label="Marca / modelo">
+                        <form
+                          ref={centroTireValidation.formRef}
+                          noValidate
+                          onSubmit={addCentroTireRule}
+                          className="space-y-2"
+                        >
+                          <FormErrorBanner message={centroTireValidation.formError} />
+                          <Field label="Marca / modelo" error={centroTireValidation.errorFor('marca')}>
                             <input
+                              name="marca"
+                              data-field="marca"
                               required
                               className="inp"
                               value={centroTireRule.marca}
-                              onChange={(e) =>
-                                setCentroTireRule({ ...centroTireRule, marca: e.target.value })
-                              }
+                              onBlur={() => centroTireValidation.handleFieldBlur('marca', centroTireRule)}
+                              onChange={(e) => {
+                                const next = { ...centroTireRule, marca: e.target.value };
+                                setCentroTireRule(next);
+                                centroTireValidation.handleFieldChange('marca', next);
+                              }}
                               placeholder="Ex.: Michelin X Multi Z"
                             />
                           </Field>
-                          <Field label="Medida">
+                          <Field label="Medida" error={centroTireValidation.errorFor('medida')}>
                             <input
+                              name="medida"
+                              data-field="medida"
                               className="inp mono"
                               value={centroTireRule.medida}
-                              onChange={(e) =>
-                                setCentroTireRule({ ...centroTireRule, medida: e.target.value })
-                              }
+                              onBlur={() => centroTireValidation.handleFieldBlur('medida', centroTireRule)}
+                              onChange={(e) => {
+                                const next = { ...centroTireRule, medida: e.target.value };
+                                setCentroTireRule(next);
+                                centroTireValidation.handleFieldChange('medida', next);
+                              }}
                               placeholder="295/80 R22.5"
                             />
                           </Field>
                           <div className="grid grid-cols-2 gap-2">
-                            <Field label="1º ciclo (km)">
+                            <Field label="1º ciclo (km)" error={centroTireValidation.errorFor('km1')}>
                               <input
+                                name="km1"
+                                data-field="km1"
                                 type="number"
                                 min="0"
                                 className="inp mono"
                                 value={centroTireRule.km1}
-                                onChange={(e) =>
-                                  setCentroTireRule({ ...centroTireRule, km1: e.target.value })
-                                }
+                                onBlur={() => centroTireValidation.handleFieldBlur('km1', centroTireRule)}
+                                onChange={(e) => {
+                                  const next = { ...centroTireRule, km1: e.target.value };
+                                  setCentroTireRule(next);
+                                  centroTireValidation.handleFieldChange('km1', next);
+                                }}
                               />
                             </Field>
-                            <Field label="2º ciclo (km)">
+                            <Field label="2º ciclo (km)" error={centroTireValidation.errorFor('km2')}>
                               <input
+                                name="km2"
+                                data-field="km2"
                                 type="number"
                                 min="0"
                                 className="inp mono"
                                 value={centroTireRule.km2}
-                                onChange={(e) =>
-                                  setCentroTireRule({ ...centroTireRule, km2: e.target.value })
-                                }
+                                onBlur={() => centroTireValidation.handleFieldBlur('km2', centroTireRule)}
+                                onChange={(e) => {
+                                  const next = { ...centroTireRule, km2: e.target.value };
+                                  setCentroTireRule(next);
+                                  centroTireValidation.handleFieldChange('km2', next, ['km1']);
+                                }}
                               />
                             </Field>
-                            <Field label="3º ciclo (km)">
+                            <Field label="3º ciclo (km)" error={centroTireValidation.errorFor('km3')}>
                               <input
+                                name="km3"
+                                data-field="km3"
                                 type="number"
                                 min="0"
                                 className="inp mono"
                                 value={centroTireRule.km3}
-                                onChange={(e) =>
-                                  setCentroTireRule({ ...centroTireRule, km3: e.target.value })
-                                }
+                                onBlur={() => centroTireValidation.handleFieldBlur('km3', centroTireRule)}
+                                onChange={(e) => {
+                                  const next = { ...centroTireRule, km3: e.target.value };
+                                  setCentroTireRule(next);
+                                  centroTireValidation.handleFieldChange('km3', next, ['km1']);
+                                }}
                               />
                             </Field>
-                            <Field label="Sucata (km)">
+                            <Field label="Sucata (km)" error={centroTireValidation.errorFor('kmSucata')}>
                               <input
+                                name="kmSucata"
+                                data-field="kmSucata"
                                 type="number"
                                 min="0"
                                 className="inp mono"
                                 value={centroTireRule.kmSucata}
-                                onChange={(e) =>
-                                  setCentroTireRule({
-                                    ...centroTireRule,
-                                    kmSucata: e.target.value,
-                                  })
-                                }
+                                onBlur={() => centroTireValidation.handleFieldBlur('kmSucata', centroTireRule)}
+                                onChange={(e) => {
+                                  const next = { ...centroTireRule, kmSucata: e.target.value };
+                                  setCentroTireRule(next);
+                                  centroTireValidation.handleFieldChange('kmSucata', next, ['km1']);
+                                }}
                               />
                             </Field>
                           </div>
@@ -1195,71 +1726,137 @@ export default function MalhaPneusConfigPage() {
                             Configure em quantos KM cada serviço deve ser realizado nos veículos deste centro.
                           </p>
                         </div>
-                        <form onSubmit={addCentroMaintRule} className="space-y-2">
-                          <Field label="Modelo (opcional)">
+                        <form
+                          ref={centroMaintValidation.formRef}
+                          noValidate
+                          onSubmit={addCentroMaintRule}
+                          className="space-y-2"
+                        >
+                          <FormErrorBanner message={centroMaintValidation.formError} />
+                          <Field
+                            label="Modelo do veículo (opcional)"
+                            error={centroMaintValidation.errorFor('modelo')}
+                            help="Informe apenas o modelo do veículo (ex.: Volvo FH 540). Deixe em branco para aplicar a todos os veículos deste centro."
+                          >
                             <input
+                              name="modelo"
+                              data-field="modelo"
+                              list="ef-modelos-veiculo"
                               className="inp"
                               value={centroMaintRule.modelo}
-                              onChange={(e) =>
-                                setCentroMaintRule({ ...centroMaintRule, modelo: e.target.value })
-                              }
-                              placeholder="Todos os modelos"
+                              onBlur={() => centroMaintValidation.handleFieldBlur('modelo', centroMaintRule)}
+                              onChange={(e) => {
+                                const next = { ...centroMaintRule, modelo: e.target.value };
+                                setCentroMaintRule(next);
+                                centroMaintValidation.handleFieldChange('modelo', next);
+                              }}
+                              placeholder="Ex.: Volvo FH 540 (vazio = todos os veículos)"
                             />
                           </Field>
-                          <Field label="Categoria">
+                          <Field
+                            label="Categoria da manutenção"
+                            error={centroMaintValidation.errorFor('categoria')}
+                          >
                             <select
+                              name="categoria"
+                              data-field="categoria"
                               required
                               className="inp"
                               value={centroMaintRule.categoria}
-                              onChange={(e) =>
-                                setCentroMaintRule({
-                                  ...centroMaintRule,
-                                  categoria: e.target.value,
-                                })
+                              onBlur={() =>
+                                centroMaintValidation.handleFieldBlur('categoria', centroMaintRule)
                               }
+                              onChange={(e) => {
+                                const next = { ...centroMaintRule, categoria: e.target.value };
+                                setCentroMaintRule(next);
+                                centroMaintValidation.handleFieldChange('categoria', next);
+                              }}
                             >
-                              <option value="">Selecione</option>
+                              <option value="">Selecione...</option>
                               {CATEGORIAS_MANUTENCAO.map((categoria) => (
                                 <option key={categoria} value={categoria}>
                                   {categoria}
                                 </option>
                               ))}
+                              {centroMaintRule.categoria &&
+                                !(CATEGORIAS_MANUTENCAO as readonly string[]).includes(
+                                  centroMaintRule.categoria
+                                ) && (
+                                  <option value={centroMaintRule.categoria}>
+                                    {centroMaintRule.categoria}
+                                  </option>
+                                )}
                             </select>
                           </Field>
                           <div className="grid grid-cols-2 gap-2">
-                            <Field label="Peça / serviço">
+                            <Field
+                              label="Descrição do serviço / peça"
+                              error={centroMaintValidation.errorFor('peca')}
+                            >
                               <input
+                                name="peca"
+                                data-field="peca"
+                                list="ef-pecas-cfg"
                                 required
                                 className="inp"
                                 value={centroMaintRule.peca}
-                                onChange={(e) =>
-                                  setCentroMaintRule({ ...centroMaintRule, peca: e.target.value })
+                                onBlur={() =>
+                                  centroMaintValidation.handleFieldBlur('peca', centroMaintRule)
                                 }
-                                placeholder="Óleo do motor"
+                                onChange={(e) => {
+                                  const next = { ...centroMaintRule, peca: e.target.value };
+                                  setCentroMaintRule(next);
+                                  centroMaintValidation.handleFieldChange('peca', next);
+                                }}
+                                placeholder="Ex.: Troca de óleo ou Lavagem geral"
                               />
                             </Field>
-                            <Field label="Intervalo (km)">
+                            <Field
+                              label="Intervalo da preventiva (km)"
+                              error={centroMaintValidation.errorFor('km')}
+                            >
                               <input
+                                name="km"
+                                data-field="km"
                                 required
                                 type="number"
                                 min="1"
                                 className="inp mono"
+                                placeholder="Ex.: 10000"
                                 value={centroMaintRule.km}
-                                onChange={(e) =>
-                                  setCentroMaintRule({ ...centroMaintRule, km: e.target.value })
+                                onBlur={() =>
+                                  centroMaintValidation.handleFieldBlur('km', centroMaintRule)
                                 }
+                                onChange={(e) => {
+                                  const next = { ...centroMaintRule, km: e.target.value };
+                                  setCentroMaintRule(next);
+                                  centroMaintValidation.handleFieldChange('km', next);
+                                }}
                               />
                             </Field>
                           </div>
-                          <div className="flex justify-end">
+                          <div className="flex justify-end gap-2">
+                            {editingCentroMaintRuleId && (
+                              <Btn
+                                sm
+                                type="button"
+                                onClick={() => {
+                                  setEditingCentroMaintRuleId(null);
+                                  setCentroMaintRule({ modelo: '', categoria: '', peca: '', km: '' });
+                                  centroMaintValidation.resetValidation();
+                                }}
+                              >
+                                Cancelar
+                              </Btn>
+                            )}
                             <Btn
                               sm
                               type="submit"
                               v="primary"
                               loading={pendingMutationCount > 0}
-                              icon={Plus}
+                              icon={editingCentroMaintRuleId ? CheckCircle2 : Plus}
                             >
-                              Adicionar preventiva
+                              {editingCentroMaintRuleId ? 'Salvar preventiva' : 'Adicionar preventiva'}
                             </Btn>
                           </div>
                         </form>
@@ -1274,17 +1871,28 @@ export default function MalhaPneusConfigPage() {
                                 <span className="min-w-0">
                                   <b>{rule.peca}</b>{' '}
                                   <small style={{ color: 'var(--mute)' }}>
-                                    {rule.categoria} · {formatNumber(rule.km)} km
+                                    {formatMaintenanceCategory(rule.categoria)} · {formatNumber(rule.km)} km
+                                    {rule.modelo ? ` · Modelo: ${rule.modelo}` : ' · Todos os modelos'}
                                   </small>
                                 </span>
-                                <button
-                                  type="button"
-                                  className="icon-btn"
-                                  aria-label={`Remover preventiva ${rule.peca}`}
-                                  onClick={() => void removeCentroMaintRule(centro.id, rule.id)}
-                                >
-                                  <Trash2 size={15} />
-                                </button>
+                                <span className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    aria-label={`Editar preventiva ${rule.peca}`}
+                                    onClick={() => handleEditCentroMaintRule(rule)}
+                                  >
+                                    <Pencil size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    aria-label={`Remover preventiva ${rule.peca}`}
+                                    onClick={() => void removeCentroMaintRule(centro.id, rule.id)}
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                </span>
                               </div>
                             ))}
                           </div>
@@ -1310,59 +1918,107 @@ export default function MalhaPneusConfigPage() {
           sub="Defina a quilometragem de cada aviso por modelo/marca e tamanho. Pneus sem regra usam os limites gerais acima."
         />
         {canManageMalha && (
-          <form onSubmit={handleSaveRule} className="p-5 space-y-3">
+          <form
+            ref={malhaValidation.formRef}
+            noValidate
+            onSubmit={handleSaveRule}
+            className="p-5 space-y-3"
+          >
+            <FormErrorBanner message={malhaValidation.formError} />
             <div className="ef-g-rule">
-              <Field label="Modelo/Marca">
+              <Field label="Modelo/Marca" error={malhaValidation.errorFor('marca')}>
                 <input
+                  name="marca"
+                  data-field="marca"
                   required
                   className="inp"
                   placeholder="Ex: Michelin X Multi Z"
                   value={ruleForm.marca}
-                  onChange={(e) => setRuleForm({ ...ruleForm, marca: e.target.value })}
+                  onBlur={() => malhaValidation.handleFieldBlur('marca', ruleForm)}
+                  onChange={(e) => {
+                    const next = { ...ruleForm, marca: e.target.value };
+                    setRuleForm(next);
+                    malhaValidation.handleFieldChange('marca', next);
+                  }}
                 />
               </Field>
-              <Field label="Tamanho">
+              <Field label="Tamanho" error={malhaValidation.errorFor('medida')}>
                 <input
+                  name="medida"
+                  data-field="medida"
                   className="inp mono"
                   placeholder="Ex: 295/80 R22.5"
                   value={ruleForm.medida}
-                  onChange={(e) => setRuleForm({ ...ruleForm, medida: e.target.value })}
+                  onBlur={() => malhaValidation.handleFieldBlur('medida', ruleForm)}
+                  onChange={(e) => {
+                    const next = { ...ruleForm, medida: e.target.value };
+                    setRuleForm(next);
+                    malhaValidation.handleFieldChange('medida', next, ['marca']);
+                  }}
                 />
               </Field>
-              <Field label="1ª Recapagem (km)">
+              <Field label="1ª Recapagem (km)" error={malhaValidation.errorFor('km1')}>
                 <input
+                  name="km1"
+                  data-field="km1"
                   type="number"
                   min="0"
                   className="inp mono"
                   value={ruleForm.km1}
-                  onChange={(e) => setRuleForm({ ...ruleForm, km1: e.target.value })}
+                  onBlur={() => malhaValidation.handleFieldBlur('km1', ruleForm)}
+                  onChange={(e) => {
+                    const next = { ...ruleForm, km1: e.target.value };
+                    setRuleForm(next);
+                    malhaValidation.handleFieldChange('km1', next, ['km2', 'km3', 'kmSucata']);
+                  }}
                 />
               </Field>
-              <Field label="2ª Recapagem (km)">
+              <Field label="2ª Recapagem (km)" error={malhaValidation.errorFor('km2')}>
                 <input
+                  name="km2"
+                  data-field="km2"
                   type="number"
                   min="0"
                   className="inp mono"
                   value={ruleForm.km2}
-                  onChange={(e) => setRuleForm({ ...ruleForm, km2: e.target.value })}
+                  onBlur={() => malhaValidation.handleFieldBlur('km2', ruleForm)}
+                  onChange={(e) => {
+                    const next = { ...ruleForm, km2: e.target.value };
+                    setRuleForm(next);
+                    malhaValidation.handleFieldChange('km2', next, ['km1', 'km3', 'kmSucata']);
+                  }}
                 />
               </Field>
-              <Field label="3ª Recapagem (km)">
+              <Field label="3ª Recapagem (km)" error={malhaValidation.errorFor('km3')}>
                 <input
+                  name="km3"
+                  data-field="km3"
                   type="number"
                   min="0"
                   className="inp mono"
                   value={ruleForm.km3}
-                  onChange={(e) => setRuleForm({ ...ruleForm, km3: e.target.value })}
+                  onBlur={() => malhaValidation.handleFieldBlur('km3', ruleForm)}
+                  onChange={(e) => {
+                    const next = { ...ruleForm, km3: e.target.value };
+                    setRuleForm(next);
+                    malhaValidation.handleFieldChange('km3', next, ['km1', 'km2', 'kmSucata']);
+                  }}
                 />
               </Field>
-              <Field label="Sucata (km)">
+              <Field label="Sucata (km)" error={malhaValidation.errorFor('kmSucata')}>
                 <input
+                  name="kmSucata"
+                  data-field="kmSucata"
                   type="number"
                   min="0"
                   className="inp mono"
                   value={ruleForm.kmSucata}
-                  onChange={(e) => setRuleForm({ ...ruleForm, kmSucata: e.target.value })}
+                  onBlur={() => malhaValidation.handleFieldBlur('kmSucata', ruleForm)}
+                  onChange={(e) => {
+                    const next = { ...ruleForm, kmSucata: e.target.value };
+                    setRuleForm(next);
+                    malhaValidation.handleFieldChange('kmSucata', next, ['km1', 'km2', 'km3']);
+                  }}
                 />
               </Field>
             </div>
@@ -1377,6 +2033,7 @@ export default function MalhaPneusConfigPage() {
                     onClick={() => {
                       setEditingRuleId(null);
                       setRuleForm(emptyRule);
+                      malhaValidation.resetValidation();
                     }}
                   >
                     Cancelar edição
@@ -1468,6 +2125,9 @@ export default function MalhaPneusConfigPage() {
           {[
             ...new Set([
               ...(company.regrasManutencao || []).map((rg) => rg.peca),
+              ...(company.centrosCusto || []).flatMap((cc) =>
+                (cc.regrasManutencao || []).map((rg) => rg.peca)
+              ),
               ...maintenances.map((m) => m.peca).filter(Boolean),
             ]),
           ].map((x) => (
@@ -1475,15 +2135,31 @@ export default function MalhaPneusConfigPage() {
           ))}
         </datalist>
         {canManagePreventiveRules && (
-          <form onSubmit={handleSaveMaintRule} className="p-5 space-y-3">
+          <form
+            ref={maintRuleValidation.formRef}
+            noValidate
+            onSubmit={handleSaveMaintRule}
+            className="p-5 space-y-3"
+          >
+            <FormErrorBanner message={maintRuleValidation.formError} />
             <div className="ef-g-3">
-              <Field label="Modelo do veículo">
+              <Field
+                label={liveMode ? 'Modelo do veículo' : 'Modelo do veículo (opcional)'}
+                error={maintRuleValidation.errorFor('modelo')}
+              >
                 <select
+                  name="modelo"
+                  data-field="modelo"
                   className="inp"
                   value={maintRuleForm.modelo}
-                  onChange={(e) => setMaintRuleForm({ ...maintRuleForm, modelo: e.target.value })}
+                  onBlur={() => maintRuleValidation.handleFieldBlur('modelo', maintRuleForm)}
+                  onChange={(e) => {
+                    const next = { ...maintRuleForm, modelo: e.target.value };
+                    setMaintRuleForm(next);
+                    maintRuleValidation.handleFieldChange('modelo', next, ['peca']);
+                  }}
                 >
-                  <option value="">Todos os modelos</option>
+                  <option value="">{liveMode ? 'Selecione o modelo do veículo...' : 'Todos os modelos'}</option>
                   {[
                     ...new Set(
                       [...vehicles.map((v) => v.modelo), maintRuleForm.modelo].filter(Boolean)
@@ -1495,14 +2171,22 @@ export default function MalhaPneusConfigPage() {
                   ))}
                 </select>
               </Field>
-              <Field label="Categoria da manutenção">
+              <Field
+                label="Categoria da manutenção"
+                error={maintRuleValidation.errorFor('categoria')}
+              >
                 <select
+                  name="categoria"
+                  data-field="categoria"
                   required
                   className="inp"
                   value={maintRuleForm.categoria}
-                  onChange={(e) =>
-                    setMaintRuleForm({ ...maintRuleForm, categoria: e.target.value })
-                  }
+                  onBlur={() => maintRuleValidation.handleFieldBlur('categoria', maintRuleForm)}
+                  onChange={(e) => {
+                    const next = { ...maintRuleForm, categoria: e.target.value };
+                    setMaintRuleForm(next);
+                    maintRuleValidation.handleFieldChange('categoria', next, ['peca']);
+                  }}
                 >
                   <option value="">Selecione...</option>
                   {CATEGORIAS_MANUTENCAO.map((c) => (
@@ -1510,26 +2194,51 @@ export default function MalhaPneusConfigPage() {
                       {c}
                     </option>
                   ))}
+                  {maintRuleForm.categoria &&
+                    !(CATEGORIAS_MANUTENCAO as readonly string[]).includes(maintRuleForm.categoria) && (
+                      <option value={maintRuleForm.categoria}>{maintRuleForm.categoria}</option>
+                    )}
                 </select>
               </Field>
-              <Field label="Serviço">
+              <Field
+                label="Descrição do serviço / peça"
+                error={maintRuleValidation.errorFor('peca')}
+              >
                 <input
+                  name="peca"
+                  data-field="peca"
                   required
                   list="ef-pecas-cfg"
                   className="inp"
-                  placeholder="Ex: Troca de pastilhas de freio"
+                  placeholder="Ex.: Troca de pastilhas ou Lavagem geral de cabine/chassi"
                   value={maintRuleForm.peca}
-                  onChange={(e) => setMaintRuleForm({ ...maintRuleForm, peca: e.target.value })}
+                  onBlur={() => maintRuleValidation.handleFieldBlur('peca', maintRuleForm)}
+                  onChange={(e) => {
+                    const next = { ...maintRuleForm, peca: e.target.value };
+                    setMaintRuleForm(next);
+                    maintRuleValidation.handleFieldChange('peca', next);
+                  }}
                 />
               </Field>
-              <Field label="Preventiva a cada (km)">
+              <Field
+                label="Intervalo da preventiva (km)"
+                error={maintRuleValidation.errorFor('km')}
+              >
                 <input
+                  name="km"
+                  data-field="km"
                   type="number"
                   min="1"
                   required
                   className="inp mono"
+                  placeholder="Ex.: 10000"
                   value={maintRuleForm.km}
-                  onChange={(e) => setMaintRuleForm({ ...maintRuleForm, km: e.target.value })}
+                  onBlur={() => maintRuleValidation.handleFieldBlur('km', maintRuleForm)}
+                  onChange={(e) => {
+                    const next = { ...maintRuleForm, km: e.target.value };
+                    setMaintRuleForm(next);
+                    maintRuleValidation.handleFieldChange('km', next);
+                  }}
                 />
               </Field>
             </div>
@@ -1544,6 +2253,7 @@ export default function MalhaPneusConfigPage() {
                     onClick={() => {
                       setEditingMaintRuleId(null);
                       setMaintRuleForm(emptyMRule);
+                      maintRuleValidation.resetValidation();
                     }}
                   >
                     Cancelar edição
@@ -1574,9 +2284,9 @@ export default function MalhaPneusConfigPage() {
             <table className="tbl">
               <thead>
                 <tr>
-                  <th>Modelo</th>
+                  <th>Modelo do veículo</th>
                   <th>Categoria</th>
-                  <th>Serviço</th>
+                  <th>Serviço / peça</th>
                   <th className="ef-tr">A cada</th>
                   <th>Situação da frota</th>
                   {canManagePreventiveRules && <th className="ef-tr">Ações</th>}
@@ -1590,7 +2300,7 @@ export default function MalhaPneusConfigPage() {
                   return (
                     <tr key={rg.id}>
                       <td>{rg.modelo || 'Todos os modelos'}</td>
-                      <td>{rg.categoria}</td>
+                      <td>{formatMaintenanceCategory(rg.categoria)}</td>
                       <td className="font-semibold">{rg.peca}</td>
                       <td className="mono text-right">{formatNumber(rg.km)} km</td>
                       <td className="ef-sx15">

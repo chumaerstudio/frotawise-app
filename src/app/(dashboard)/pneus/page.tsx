@@ -21,9 +21,11 @@ import { formatNumber, today } from '@/services/api';
 import { registrarMovimentacao } from '@/services/pneuKmService';
 import { getTireLimits, getTireRecapStyle, getTireRecapLegend } from '@/services/pneusService';
 import { getVehicleChassisSlots, normalizeChassisSlotCode } from '@/services/veiculosService';
-import { Btn, Chip, Empty, Field, FormActions, Modal, SectionHead, TireChip, cx } from '@/components/ui';
+import { Btn, Chip, Empty, Field, FormActions, FormErrorBanner, Modal, SectionHead, TireChip, cx } from '@/components/ui';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { ChassisView } from '@/components/chassis/ChassisView';
+import { useFormValidation } from '@/hooks/useFormValidation';
+import { validateInteger } from '@/lib/validation';
 
 export default function PneusHubPage() {
   const {
@@ -60,6 +62,56 @@ export default function PneusHubPage() {
 
   const activeVehicle =
     vehicles.find((v) => v.id === selectedChassisVehicleId) || vehicles[0];
+
+  const swapValidation = useFormValidation<{ kmSource: string; kmTarget: string; kmVehicle: string }>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      if (!swapDraft || !activeVehicle) return errs;
+      const source = tires.find((t) => t.id === swapDraft.sourceId);
+      const target = tires.find((t) => t.id === swapDraft.targetId);
+      const srcMin = Number(source?.kmTotal || 0);
+      const tgtMin = Number(target?.kmTotal || 0);
+      const srcErr = validateInteger(draft.kmSource, {
+        required: true,
+        min: 0,
+        label: source ? `KM final do pneu #${source.fogo}` : 'KM final do pneu de origem',
+      });
+      if (srcErr) errs.kmSource = srcErr;
+      else if (Number(draft.kmSource) < srcMin) {
+        errs.kmSource = `O KM final do pneu #${source?.fogo || ''} não pode ser menor que o KM acumulado atual (${formatNumber(srcMin)} km).`;
+      }
+      const tgtErr = validateInteger(draft.kmTarget, {
+        required: true,
+        min: 0,
+        label: target ? `KM final do pneu #${target.fogo}` : 'KM final do pneu de destino',
+      });
+      if (tgtErr) errs.kmTarget = tgtErr;
+      else if (Number(draft.kmTarget) < tgtMin) {
+        errs.kmTarget = `O KM final do pneu #${target?.fogo || ''} não pode ser menor que o KM acumulado atual (${formatNumber(tgtMin)} km).`;
+      }
+      if (draft.kmVehicle !== '') {
+        const vehErr = validateInteger(draft.kmVehicle, { min: 0, label: 'KM do veículo' });
+        if (vehErr) errs.kmVehicle = vehErr;
+        else if (Number(draft.kmVehicle) < Number(activeVehicle.kmAtual || 0)) {
+          errs.kmVehicle = `O hodômetro não pode ser inferior ao último valor registrado (${formatNumber(activeVehicle.kmAtual)} km).`;
+        }
+      }
+      return errs;
+    },
+    {
+      fieldOrder: ['kmSource', 'kmTarget', 'kmVehicle'],
+      fieldAliases: {
+        kmRodadosOrigem: 'kmSource',
+        kmRodadosDestino: 'kmTarget',
+        kmVeiculo: 'kmVehicle',
+      },
+    }
+  );
+
+  const closeSwapModal = () => {
+    setSwapDraft(null);
+    swapValidation.resetValidation();
+  };
   const layout = activeVehicle ? getVehicleChassisSlots(activeVehicle.eixos, activeVehicle.categoria) : null;
   const mounted = activeVehicle
     ? tires.filter((t) => t.veiculoAtualId === activeVehicle.id)
@@ -101,6 +153,7 @@ export default function PneusHubPage() {
       )?.kmVeiculo;
       return Math.max(0, Number(tire.kmTotal) || 0) + (lastReading == null ? 0 : Math.max(0, kmVehicle - Number(lastReading)));
     };
+    swapValidation.resetValidation();
     setSwapDraft({ key: crypto.randomUUID(), sourceId, targetId, kmSource: String(projectedKm(source)), kmTarget: String(projectedKm(target)), kmVehicle: String(kmVehicle) });
   };
 
@@ -110,13 +163,14 @@ export default function PneusHubPage() {
     const source = tires.find((t) => t.id === swapDraft.sourceId);
     const target = tires.find((t) => t.id === swapDraft.targetId);
     if (!source || !target || source.veiculoAtualId !== activeVehicle.id || target.veiculoAtualId !== activeVehicle.id) {
-      showToast('A posição dos pneus mudou. Atualize a tela e tente novamente.', 'error'); setSwapDraft(null); return;
+      showToast('A posição dos pneus mudou. Atualize a tela e tente novamente.', 'error'); closeSwapModal(); return;
+    }
+    if (!swapValidation.validateAll({ kmSource: swapDraft.kmSource, kmTarget: swapDraft.kmTarget, kmVehicle: swapDraft.kmVehicle })) {
+      showToast('Corrija os campos destacados antes de confirmar a troca.', 'error');
+      return;
     }
     const kmSource = Number(swapDraft.kmSource); const kmTarget = Number(swapDraft.kmTarget);
     const kmVehicle = swapDraft.kmVehicle === '' ? null : Number(swapDraft.kmVehicle);
-    if (!Number.isFinite(kmSource) || kmSource < Number(source.kmTotal || 0)) { showToast(`O KM final do pneu #${source.fogo} não pode ser menor que o KM acumulado atual.`, 'error'); return; }
-    if (!Number.isFinite(kmTarget) || kmTarget < Number(target.kmTotal || 0)) { showToast(`O KM final do pneu #${target.fogo} não pode ser menor que o KM acumulado atual.`, 'error'); return; }
-    if (kmVehicle !== null && (!Number.isFinite(kmVehicle) || kmVehicle < Number(activeVehicle.kmAtual || 0))) { showToast('O KM do veículo não pode ser menor que o hodômetro atual.', 'error'); return; }
     const sourcePos = normalizeChassisSlotCode(source.posicaoAtual, activeVehicle.categoria);
     const targetPos = normalizeChassisSlotCode(target.posicaoAtual, activeVehicle.categoria);
     const sourceDelta = kmSource - Number(source.kmTotal || 0); const targetDelta = kmTarget - Number(target.kmTotal || 0);
@@ -125,8 +179,12 @@ export default function PneusHubPage() {
         pneuOrigemId: source.id, pneuDestinoId: target.id,
         kmRodadosOrigem: sourceDelta, kmRodadosDestino: targetDelta,
         kmVeiculo: kmVehicle, obs: `Troca de posição ${sourcePos} ↔ ${targetPos}`,
-      }, `Posições dos pneus #${source.fogo} e #${target.fogo} trocadas. KM atualizado.`, true, swapDraft.key);
-      if (saved) { setSwapDraft(null); setDraggedTireId(null); }
+      }, `Posições dos pneus #${source.fogo} e #${target.fogo} trocadas. KM atualizado.`, true, swapDraft.key, {
+        onError: (err) => {
+          swapValidation.applyServerError(err);
+        },
+      });
+      if (saved) { closeSwapModal(); setDraggedTireId(null); }
       return;
     }
     const date = today();
@@ -441,15 +499,63 @@ export default function PneusHubPage() {
       {swapDraft && activeVehicle && (() => {
         const source = tires.find((t) => t.id === swapDraft.sourceId); const target = tires.find((t) => t.id === swapDraft.targetId);
         if (!source || !target) return null;
-        return <Modal title={`Trocar pneus #${source.fogo} e #${target.fogo}`} onClose={() => setSwapDraft(null)}>
-          <form onSubmit={confirmTireSwap} className="space-y-4">
+        return <Modal title={`Trocar pneus #${source.fogo} e #${target.fogo}`} onClose={closeSwapModal}>
+          <form ref={swapValidation.formRef} noValidate onSubmit={confirmTireSwap} className="space-y-4">
+            <FormErrorBanner message={swapValidation.formError} />
             <p className="ef-t13" style={{ color: 'var(--ink2)' }}>As posições <b>{source.posicaoAtual}</b> e <b>{target.posicaoAtual}</b> serão invertidas no veículo {activeVehicle.placa}. Os KM sugeridos consideram a diferença desde a última leitura do hodômetro em cada pneu; confira antes de confirmar.</p>
             <div className="grid grid-cols-2 gap-3">
-              <Field label={`KM final do pneu #${source.fogo}`}><input required type="number" min={source.kmTotal} className="inp mono" value={swapDraft.kmSource} onChange={(e) => setSwapDraft({ ...swapDraft, kmSource: e.target.value })} /></Field>
-              <Field label={`KM final do pneu #${target.fogo}`}><input required type="number" min={target.kmTotal} className="inp mono" value={swapDraft.kmTarget} onChange={(e) => setSwapDraft({ ...swapDraft, kmTarget: e.target.value })} /></Field>
+              <Field label={`KM final do pneu #${source.fogo}`} error={swapValidation.errorFor('kmSource')}>
+                <input
+                  name="kmSource"
+                  data-field="kmSource"
+                  required
+                  type="number"
+                  min={source.kmTotal}
+                  className="inp mono"
+                  value={swapDraft.kmSource}
+                  onBlur={() => swapValidation.handleFieldBlur('kmSource', swapDraft)}
+                  onChange={(e) => {
+                    const next = { ...swapDraft, kmSource: e.target.value };
+                    setSwapDraft(next);
+                    swapValidation.handleFieldChange('kmSource', next);
+                  }}
+                />
+              </Field>
+              <Field label={`KM final do pneu #${target.fogo}`} error={swapValidation.errorFor('kmTarget')}>
+                <input
+                  name="kmTarget"
+                  data-field="kmTarget"
+                  required
+                  type="number"
+                  min={target.kmTotal}
+                  className="inp mono"
+                  value={swapDraft.kmTarget}
+                  onBlur={() => swapValidation.handleFieldBlur('kmTarget', swapDraft)}
+                  onChange={(e) => {
+                    const next = { ...swapDraft, kmTarget: e.target.value };
+                    setSwapDraft(next);
+                    swapValidation.handleFieldChange('kmTarget', next);
+                  }}
+                />
+              </Field>
             </div>
-            <Field label={`KM atual do veículo ${activeVehicle.placa}`}><input type="number" min={activeVehicle.kmAtual} className="inp mono" value={swapDraft.kmVehicle} onChange={(e) => setSwapDraft({ ...swapDraft, kmVehicle: e.target.value })} /></Field>
-            <FormActions onCancel={() => setSwapDraft(null)} label="Confirmar troca de posições" v="primary" />
+            <Field label={`KM atual do veículo ${activeVehicle.placa}`} error={swapValidation.errorFor('kmVehicle')}>
+              <input
+                name="kmVehicle"
+                data-field="kmVehicle"
+                type="number"
+                min={activeVehicle.kmAtual}
+                className="inp mono"
+                value={swapDraft.kmVehicle}
+                onBlur={() => swapValidation.handleFieldBlur('kmVehicle', swapDraft)}
+                onChange={(e) => {
+                  const next = { ...swapDraft, kmVehicle: e.target.value };
+                  setSwapDraft(next);
+                  swapValidation.handleFieldChange('kmVehicle', next);
+                }}
+              />
+            </Field>
+            <FormActions onCancel={closeSwapModal} label="Confirmar troca de posições" v="primary" />
           </form>
         </Modal>;
       })()}

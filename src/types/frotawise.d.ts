@@ -13,6 +13,15 @@ export type TipoCombustivel = 'Diesel' | 'Gasolina' | 'Arla';
 
 export type TipoManutencao = 'Preventiva' | 'Corretiva' | 'Pneus / Recapagem';
 
+export type CategoriaManutencao =
+  | 'Elétrica/Eletrônica'
+  | 'Motor'
+  | 'Suspensão'
+  | 'Freio'
+  | 'Acessórios'
+  | 'Lanternagem'
+  | 'Outros serviços';
+
 export type StatusMulta = 'Pendente' | 'Paga' | 'Em Recurso';
 
 export type PapelUsuario = 'ADMIN' | 'OPERADOR' | 'DIRETOR';

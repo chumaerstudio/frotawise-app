@@ -1,6 +1,7 @@
 import type { RegraManutencaoPreventiva } from '@/types/frotawise';
 import { httpClient } from '@/lib/http/client';
 import { normalizeApiError } from '@/lib/errors';
+import { normalizeMaintenanceCategory } from '@/lib/validation';
 
 export interface CreateRegraPreventivaInput {
   modelo?: string;
@@ -15,7 +16,7 @@ export function normalizePreventiveRuleKey(input: {
   peca: string;
 }): string {
   const m = (input.modelo ?? '').trim().toUpperCase();
-  const c = input.categoria.trim().toUpperCase();
+  const c = normalizeMaintenanceCategory(input.categoria).toUpperCase();
   const p = input.peca.trim().toUpperCase();
   return m + '::' + c + '::' + p;
 }
@@ -25,14 +26,14 @@ export function validatePreventiveRuleInput(
   existingRules: RegraManutencaoPreventiva[] = [],
   editingId?: string
 ): string | null {
-  if (!input.categoria?.trim()) {
-    return 'A categoria do veículo é obrigatória.';
+  if (!normalizeMaintenanceCategory(input.categoria)) {
+    return 'Selecione uma categoria de manutenção.';
   }
   if (!input.peca?.trim()) {
-    return 'A peça ou serviço preventivo é obrigatório.';
+    return 'Informe o serviço ou peça da manutenção preventiva.';
   }
   if (!Number.isFinite(input.km) || input.km <= 0) {
-    return 'O intervalo de quilometragem (km) deve ser um número positivo maior que zero.';
+    return 'Informe o intervalo de quilometragem da manutenção preventiva.';
   }
 
   const candidateKey = normalizePreventiveRuleKey(input);
@@ -70,7 +71,7 @@ export const regrasPreventivasService = {
         '/preventivas/regras',
         {
           modelo: input.modelo?.trim() ?? '',
-          categoria: input.categoria.trim(),
+          categoria: normalizeMaintenanceCategory(input.categoria),
           peca: input.peca.trim(),
           km: Math.round(input.km),
         }
@@ -94,7 +95,7 @@ export const regrasPreventivasService = {
         '/preventivas/regras/' + encodeURIComponent(id),
         {
           modelo: input.modelo?.trim() ?? '',
-          categoria: input.categoria.trim(),
+          categoria: normalizeMaintenanceCategory(input.categoria),
           peca: input.peca.trim(),
           km: Math.round(input.km),
         }

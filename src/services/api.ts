@@ -30,20 +30,20 @@ export {
 } from '@/lib/http/client';
 
 
+export {
+  CATEGORIAS_MANUTENCAO,
+  MAINTENANCE_CATEGORY_CODES,
+  MAINTENANCE_CATEGORY_OUTROS_SERVICOS,
+  normalizeMaintenanceCategory,
+  formatMaintenanceCategory,
+  sameMaintenanceCategory,
+} from '@/lib/validation';
 // Compatibilidade com os componentes legados enquanto eles usam a fachada api.ts.
 export const SNAPSHOT_KEY = 'ecofrota_v3_snapshot';
 export const NIC_MULTIPLICADOR = 2;
 export const KM_AVISO_PREVENTIVA = 500;
 export const TIPOS_COMBUSTIVEL = ['Gasolina', 'Arla', 'Diesel'] as const;
 export const BANDAS_PNEU = ['Liso', 'Borrachudo', 'Misto'] as const;
-export const CATEGORIAS_MANUTENCAO = [
-  'Elétrica/Eletrônica',
-  'Motor',
-  'Suspensão',
-  'Freio',
-  'Acessórios',
-  'Lanternagem',
-] as const;
 
 export const formatCurrency = (value: number | string): string =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(value) || 0);

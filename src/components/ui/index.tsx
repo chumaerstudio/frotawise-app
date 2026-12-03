@@ -4,7 +4,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { usePresence } from './usePresence';
 import { useDialog } from './useDialog';
 import { createPortal } from 'react-dom';
-import { X, Search, LoaderCircle, LucideIcon } from 'lucide-react';
+import { AlertCircle, X, Search, LoaderCircle, LucideIcon } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { formatNumber } from '@/services/api';
 import { getTireRecapStyle } from '@/services/pneusService';
@@ -68,15 +68,64 @@ export const Plate: React.FC<{ v: { placa: string; uf?: string } }> = ({ v }) =>
   </span>
 );
 
-export const Field: React.FC<{ label: string; children: React.ReactNode }> = ({
-  label,
-  children,
-}) => (
-  <label className="block">
-    <span className="lbl">{label}</span>
-    {children}
-  </label>
-);
+const FORM_CONTROL_TAGS = new Set(['input', 'select', 'textarea']);
+
+export const Field: React.FC<{
+  label: string;
+  error?: string | null;
+  help?: React.ReactNode;
+  children: React.ReactNode;
+}> = ({ label, error, help, children }) => {
+  const errorId = useId();
+  const helpId = useId();
+  const hasError = Boolean(error);
+  const describedByIds = [help ? helpId : null, hasError ? errorId : null]
+    .filter(Boolean)
+    .join(' ');
+
+  const enhancedChildren = React.Children.map(children, (child) => {
+    if (!React.isValidElement(child)) return child;
+    const isFormControl = typeof child.type === 'string' && FORM_CONTROL_TAGS.has(child.type);
+    if (!isFormControl) return child;
+    const prevProps = child.props as Record<string, unknown>;
+    const existingDescribedBy =
+      typeof prevProps['aria-describedby'] === 'string' ? prevProps['aria-describedby'] : '';
+    const mergedDescribedBy = [existingDescribedBy, describedByIds].filter(Boolean).join(' ') || undefined;
+    const existingClass = typeof prevProps.className === 'string' ? prevProps.className : '';
+    return React.cloneElement(child as React.ReactElement<Record<string, unknown>>, {
+      'aria-invalid': hasError ? true : prevProps['aria-invalid'],
+      'aria-describedby': mergedDescribedBy,
+      className: cx(existingClass, hasError && 'inp-invalid'),
+    });
+  });
+
+  return (
+    <label className="block">
+      <span className="lbl">{label}</span>
+      {enhancedChildren}
+      {help && (
+        <span id={helpId} className="ef-field-help">
+          {help}
+        </span>
+      )}
+      {hasError && (
+        <span id={errorId} role="alert" className="ef-field-error">
+          {error}
+        </span>
+      )}
+    </label>
+  );
+};
+
+export const FormErrorBanner: React.FC<{ message?: string | null }> = ({ message }) => {
+  if (!message) return null;
+  return (
+    <div role="alert" className="ef-form-error-banner">
+      <AlertCircle size={17} className="shrink-0 mt-0.5" aria-hidden="true" />
+      <span>{message}</span>
+    </div>
+  );
+};
 
 export const Empty: React.FC<{ icon: LucideIcon; title: string; text: string }> = ({
   icon: Icon,

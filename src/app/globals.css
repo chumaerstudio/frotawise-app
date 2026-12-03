@@ -1806,3 +1806,40 @@ select, option, optgroup { color-scheme: inherit; color: var(--ink); background-
     box-sizing: border-box;
   }
 }
+
+/* Validação visual padronizada de formulários (temas claro e escuro). */
+.ef .inp.inp-invalid,
+.ef .inp[aria-invalid="true"] {
+  border-color: var(--red);
+  box-shadow: 0 0 0 3px rgba(200, 55, 45, .14);
+}
+.ef .inp.inp-invalid:focus,
+.ef .inp[aria-invalid="true"]:focus {
+  border-color: var(--red);
+  box-shadow: 0 0 0 3px rgba(200, 55, 45, .24);
+}
+:root[data-theme=dark] .ef .inp.inp-invalid,
+:root[data-theme=dark] .ef .inp[aria-invalid="true"] {
+  border-color: var(--red);
+  box-shadow: 0 0 0 3px rgba(217, 71, 61, .22);
+}
+.ef .ef-field-error {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--red-ink);
+}
+.ef .ef-form-error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--red);
+  background: var(--red-soft);
+  color: var(--red-ink);
+  font-size: 13px;
+  line-height: 1.45;
+}

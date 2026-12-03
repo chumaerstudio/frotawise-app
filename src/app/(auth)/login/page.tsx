@@ -6,6 +6,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { APP_BRAND_NAME, LOGO_MANAGERWISE } from '@/assets/brand';
 import { resolveSafeRedirectTarget } from '@/lib/permissions';
 import { Btn, Field } from '@/components/ui';
+import { useFormValidation } from '@/hooks/useFormValidation';
+import { validateEmail, validateRequiredText } from '@/lib/validation';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -14,6 +16,18 @@ export default function LoginPage() {
   const [senha, setSenha] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [cooldown, setCooldown] = useState(0);
+
+  const loginValidation = useFormValidation<{ email: string; senha: string }>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const emailErr = validateEmail(draft.email);
+      if (emailErr) errs.email = emailErr;
+      const pwdErr = validateRequiredText(draft.senha, 'Informe sua senha.');
+      if (pwdErr) errs.senha = pwdErr;
+      return errs;
+    },
+    { fieldOrder: ['email', 'senha'] }
+  );
 
   useEffect(() => {
     if (retryAfterSeconds && retryAfterSeconds > 0) {
@@ -32,6 +46,7 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (enviando || cooldown > 0) return;
+    if (!loginValidation.validateAll({ email, senha })) return;
 
     setEnviando(true);
     const loggedUser = await login(email.trim(), senha);
@@ -71,26 +86,38 @@ export default function LoginPage() {
             Gestão de Frotas, Chassi Interativo, Custos e Financeiro
           </p>
         </div>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <Field label="E-mail Corporativo">
+        <form ref={loginValidation.formRef} noValidate onSubmit={handleSubmit} className="space-y-4">
+          <Field label="E-mail Corporativo" error={loginValidation.errorFor('email')}>
             <input
+              name="email"
+              data-field="email"
               type="email"
               required
               autoComplete="username"
               placeholder="voce@empresa.com.br"
               className="inp"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onBlur={() => loginValidation.handleFieldBlur('email', { email, senha })}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                loginValidation.handleFieldChange('email', { email: e.target.value, senha });
+              }}
             />
           </Field>
-          <Field label="Senha">
+          <Field label="Senha" error={loginValidation.errorFor('senha')}>
             <input
+              name="senha"
+              data-field="senha"
               type="password"
               required
               autoComplete="current-password"
               className="inp"
               value={senha}
-              onChange={(e) => setSenha(e.target.value)}
+              onBlur={() => loginValidation.handleFieldBlur('senha', { email, senha })}
+              onChange={(e) => {
+                setSenha(e.target.value);
+                loginValidation.handleFieldChange('senha', { email, senha: e.target.value });
+              }}
             />
           </Field>
           {erro && (

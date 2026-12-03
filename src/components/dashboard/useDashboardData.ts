@@ -6,7 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { dashboardService } from '@/services/dashboardService';
 import { buildPayables, formatDateShort, localToday } from '@/services/financeiroLocal';
 import { totalItensViagem } from '@/services/viagensService';
-import { formatCurrency, formatNumber } from '@/services/api';
+import { formatCurrency, formatMaintenanceCategory, formatNumber } from '@/services/api';
 import { friendlyError } from '@/lib/errors';
 import type { CentrosCustoConsolidado } from '@/types/frotawise';
 import type { WidgetId } from './types';
@@ -277,7 +277,7 @@ export function useDashboardData(activeWidgets: WidgetId[]) {
   const dashboardMaintByCategory = useMemo(() => {
     const values = new Map<string, { categoria: string; valor: number; qtd: number }>();
     dashboardMaintenancesPeriod.forEach((m) => {
-      const categoria = m.categoria || 'Sem categoria';
+      const categoria = formatMaintenanceCategory(m.categoria) || 'Sem categoria';
       const current = values.get(categoria) || { categoria, valor: 0, qtd: 0 };
       current.valor += Number(m.valor) || 0;
       current.qtd += 1;

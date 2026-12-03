@@ -6,9 +6,11 @@ import { useAuth } from '@/hooks/useAuth';
 import { httpClient } from '@/lib/http/client';
 import { friendlyError } from '@/lib/errors';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
-import { Btn, Chip, Empty, Field, FormActions, Modal, PageSkeleton, SectionHead, cx } from '@/components/ui';
+import { Btn, Chip, Empty, Field, FormActions, FormErrorBanner, Modal, PageSkeleton, SectionHead, cx } from '@/components/ui';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
+import { useFormValidation } from '@/hooks/useFormValidation';
+import { validateEmail, validatePassword } from '@/lib/validation';
 
 type User = {
   id: string;
@@ -103,6 +105,37 @@ export default function UsuariosPage() {
   const [statusUser, setStatusUser] = useState<User | null>(null);
   const isAdmin = capabilities.canManageUsers;
 
+  const createValidation = useFormValidation<typeof form>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const nome = draft.nome.trim();
+      if (!nome) errs.nome = 'Informe o nome completo.';
+      else if (nome.length < 2) errs.nome = 'O nome deve ter pelo menos 2 caracteres.';
+      else if (nome.length > 255) errs.nome = 'O nome excede o limite máximo de 255 caracteres.';
+      const emailErr = validateEmail(draft.email);
+      if (emailErr) errs.email = emailErr;
+      const pwdErr = validatePassword(draft.password, 12, 'Senha inicial');
+      if (pwdErr) errs.password = pwdErr;
+      return errs;
+    },
+    { fieldOrder: ['nome', 'email', 'password', 'role'] }
+  );
+
+  const editValidation = useFormValidation<{ role: User['role']; dashboardAccess: boolean }>(
+    () => ({}),
+    { fieldOrder: ['role', 'dashboardAccess'] }
+  );
+
+  const resetValidation = useFormValidation<{ newPassword: string }>(
+    (draft) => {
+      const errs: Record<string, string> = {};
+      const pwdErr = validatePassword(draft.newPassword, 12, 'Nova senha');
+      if (pwdErr) errs.newPassword = pwdErr;
+      return errs;
+    },
+    { fieldOrder: ['newPassword'] }
+  );
+
   const load = useCallback(async () => {
     if (!isAdmin) {
       setLoadingUsers(false);
@@ -138,7 +171,7 @@ export default function UsuariosPage() {
     setPage(0);
   }, [query]);
 
-  const update = async (u: User, patch: Partial<User>) => {
+  const update = async (u: User, patch: Partial<User>, onError?: (error: unknown) => void) => {
     setBusy(true);
     try {
       await httpClient.patch(`/usuarios/${u.id}`, patch);
@@ -146,6 +179,7 @@ export default function UsuariosPage() {
       showToast('Acesso do usuário atualizado.');
       return true;
     } catch (error) {
+      onError?.(error);
       showToast(friendlyError(error), 'error');
       return false;
     } finally {
@@ -156,11 +190,15 @@ export default function UsuariosPage() {
   const create = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    if (!createValidation.validateAll(form)) {
+      showToast('Corrija os campos destacados antes de cadastrar o usuário.', 'error');
+      return;
+    }
     setBusy(true);
     try {
       await httpClient.post('/usuarios', {
-        nome: form.nome,
-        email: form.email,
+        nome: form.nome.trim(),
+        email: form.email.trim(),
         password: form.password,
         role: form.role,
         permitirIpExterno: false,
@@ -173,10 +211,12 @@ export default function UsuariosPage() {
         role: 'OPERADOR',
         dashboardAccess: false,
       });
+      createValidation.resetValidation();
       setCreateOpen(false);
       await load();
       showToast('Usuário cadastrado com sucesso.');
     } catch (error) {
+      createValidation.applyServerError(error);
       showToast(friendlyError(error), 'error');
     } finally {
       setBusy(false);
@@ -186,7 +226,7 @@ export default function UsuariosPage() {
   const reset = async (event: FormEvent) => {
     event.preventDefault();
     if (!resetUser || busy) return;
-    if (resetPassword.length < 12) {
+    if (!resetValidation.validateAll({ newPassword: resetPassword })) {
       showToast('Informe uma senha de pelo menos 12 caracteres.', 'warning');
       return;
     }
@@ -197,8 +237,10 @@ export default function UsuariosPage() {
       });
       setResetUser(null);
       setResetPassword('');
+      resetValidation.resetValidation();
       showToast('Senha redefinida. As sessões anteriores foram encerradas.');
     } catch (error) {
+      resetValidation.applyServerError(error);
       showToast(friendlyError(error), 'error');
     } finally {
       setBusy(false);
@@ -232,7 +274,14 @@ export default function UsuariosPage() {
           title="Equipe e permissões"
           sub="Gerencie perfis de acesso e autorização individual de Dashboard."
         >
-          <Btn v="primary" icon={Plus} onClick={() => setCreateOpen(true)}>
+          <Btn
+            v="primary"
+            icon={Plus}
+            onClick={() => {
+              createValidation.resetValidation();
+              setCreateOpen(true);
+            }}
+          >
             Cadastrar usuário
           </Btn>
         </SectionHead>
@@ -339,6 +388,7 @@ export default function UsuariosPage() {
                                 label: 'Editar permissões',
                                 icon: UserCog,
                                 onClick: () => {
+                                  editValidation.resetValidation();
                                   setEditing(u);
                                   setRoleDraft(u.role);
                                   setDashboardDraft(u.role === 'OPERADOR' ? Boolean(u.dashboardAccess) : false);
@@ -348,6 +398,7 @@ export default function UsuariosPage() {
                                 label: 'Redefinir senha',
                                 icon: KeyRound,
                                 onClick: () => {
+                                  resetValidation.resetValidation();
                                   setResetUser(u);
                                   setResetPassword('');
                                 },
@@ -399,62 +450,97 @@ export default function UsuariosPage() {
         <Modal
           title="Cadastrar usuário"
           onClose={() => {
-            if (!busy) setCreateOpen(false);
+            if (!busy) {
+              setCreateOpen(false);
+              createValidation.resetValidation();
+            }
           }}
           wide
         >
-          <form onSubmit={create} className="space-y-4">
-            <Field label="Nome completo">
+          <form ref={createValidation.formRef} noValidate onSubmit={create} className="space-y-4">
+            <FormErrorBanner message={createValidation.formError} />
+            <Field label="Nome completo" error={createValidation.errorFor('nome')}>
               <input
+                name="nome"
+                data-field="nome"
                 className="inp"
                 autoFocus
                 value={form.nome}
                 minLength={2}
-                onChange={(e) => setForm((p) => ({ ...p, nome: e.target.value }))}
+                onBlur={() => createValidation.handleFieldBlur('nome', form)}
+                onChange={(e) => {
+                  const next = { ...form, nome: e.target.value };
+                  setForm(next);
+                  createValidation.handleFieldChange('nome', next);
+                }}
                 required
               />
             </Field>
-            <Field label="E-mail">
+            <Field label="E-mail" error={createValidation.errorFor('email')}>
               <input
+                name="email"
+                data-field="email"
                 className="inp"
                 type="email"
                 autoComplete="email"
                 value={form.email}
-                onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
+                onBlur={() => createValidation.handleFieldBlur('email', form)}
+                onChange={(e) => {
+                  const next = { ...form, email: e.target.value };
+                  setForm(next);
+                  createValidation.handleFieldChange('email', next);
+                }}
                 required
               />
             </Field>
-            <Field label="Senha inicial">
+            <Field
+              label="Senha inicial"
+              error={createValidation.errorFor('password')}
+              help="Pelo menos 12 caracteres."
+            >
               <input
+                name="password"
+                data-field="password"
                 className="inp"
                 type="password"
                 autoComplete="new-password"
                 minLength={12}
                 value={form.password}
-                onChange={(e) => setForm((p) => ({ ...p, password: e.target.value }))}
+                onBlur={() => createValidation.handleFieldBlur('password', form)}
+                onChange={(e) => {
+                  const next = { ...form, password: e.target.value };
+                  setForm(next);
+                  createValidation.handleFieldChange('password', next);
+                }}
                 required
               />
-              <span className="ef-field-help">Pelo menos 12 caracteres.</span>
             </Field>
             <div>
-              <Field label="Perfil de acesso">
+              <Field
+                label="Perfil de acesso"
+                error={createValidation.errorFor('role')}
+                help={ROLE_DESCRIPTIONS[form.role]}
+              >
                 <select
+                  name="role"
+                  data-field="role"
                   className="inp"
                   value={form.role}
                   onChange={(e) => {
                     const nextRole = e.target.value as User['role'];
-                    setForm((p) => ({
-                      ...p,
+                    const next = {
+                      ...form,
                       role: nextRole,
-                      dashboardAccess: nextRole === 'OPERADOR' ? p.dashboardAccess : false,
-                    }));
+                      dashboardAccess: nextRole === 'OPERADOR' ? form.dashboardAccess : false,
+                    };
+                    setForm(next);
+                    createValidation.handleFieldChange('role', next);
                   }}
                 >
                   <option value="OPERADOR">Operador</option>
                   <option value="DIRETOR">Diretor</option>
                   <option value="ADMIN">Administrador</option>
                 </select>
-                <span className="ef-field-help">{ROLE_DESCRIPTIONS[form.role]}</span>
               </Field>
             </div>
             {form.role === 'OPERADOR' && (
@@ -467,7 +553,10 @@ export default function UsuariosPage() {
             )}
             <FormActions
               label="Cadastrar usuário"
-              onCancel={() => setCreateOpen(false)}
+              onCancel={() => {
+                setCreateOpen(false);
+                createValidation.resetValidation();
+              }}
               loading={busy}
               v="primary"
             />
@@ -479,15 +568,45 @@ export default function UsuariosPage() {
         <Modal
           title={`Permissões · ${editing.nome}`}
           onClose={() => {
-            if (!busy) setEditing(null);
+            if (!busy) {
+              setEditing(null);
+              editValidation.resetValidation();
+            }
           }}
         >
-          <div className="space-y-4">
+          <form
+            ref={editValidation.formRef}
+            noValidate
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (busy || editing.id === usuario?.id) return;
+              editValidation.setFormError(null);
+              const patch: Partial<User> = {
+                ...(roleDraft !== editing.role ? { role: roleDraft } : {}),
+                ...(roleDraft === 'OPERADOR' ? { dashboardAccess: dashboardDraft } : {}),
+              };
+              if (
+                Object.keys(patch).length === 0 ||
+                (await update(editing, patch, (err) => editValidation.applyServerError(err)))
+              ) {
+                setEditing(null);
+                editValidation.resetValidation();
+              }
+            }}
+            className="space-y-4"
+          >
+            <FormErrorBanner message={editValidation.formError} />
             <p className="ef-t13" style={{ color: 'var(--ink2)' }}>
               Defina o perfil de acesso e a autorização de Dashboard. As regras são aplicadas imediatamente pelo servidor.
             </p>
-            <Field label="Perfil">
+            <Field
+              label="Perfil"
+              error={editValidation.errorFor('role')}
+              help={ROLE_DESCRIPTIONS[roleDraft]}
+            >
               <select
+                name="role"
+                data-field="role"
                 className="inp"
                 disabled={busy}
                 value={roleDraft}
@@ -500,13 +619,16 @@ export default function UsuariosPage() {
                   } else if (nextRole !== 'OPERADOR') {
                     setDashboardDraft(false);
                   }
+                  editValidation.handleFieldChange('role', {
+                    role: nextRole,
+                    dashboardAccess: nextRole === 'OPERADOR' ? dashboardDraft : false,
+                  });
                 }}
               >
                 <option value="OPERADOR">Operador</option>
                 <option value="DIRETOR">Diretor</option>
                 <option value="ADMIN">Administrador</option>
               </select>
-              <span className="ef-field-help">{ROLE_DESCRIPTIONS[roleDraft]}</span>
             </Field>
             {roleDraft === 'OPERADOR' && (
               <DashboardAccessSwitch
@@ -517,25 +639,20 @@ export default function UsuariosPage() {
               />
             )}
             <div className="flex justify-end gap-2">
-              <Btn onClick={() => setEditing(null)} disabled={busy}>
+              <Btn
+                onClick={() => {
+                  setEditing(null);
+                  editValidation.resetValidation();
+                }}
+                disabled={busy}
+              >
                 Cancelar
               </Btn>
-              <Btn
-                v="primary"
-                loading={busy}
-                onClick={async () => {
-                  if (busy || editing.id === usuario?.id) return;
-                  const patch: Partial<User> = {
-                    ...(roleDraft !== editing.role ? { role: roleDraft } : {}),
-                    ...(roleDraft === 'OPERADOR' ? { dashboardAccess: dashboardDraft } : {}),
-                  };
-                  if (Object.keys(patch).length === 0 || await update(editing, patch)) setEditing(null);
-                }}
-              >
+              <Btn v="primary" type="submit" loading={busy}>
                 Salvar alterações
               </Btn>
             </div>
-          </div>
+          </form>
         </Modal>
       )}
 
@@ -543,27 +660,47 @@ export default function UsuariosPage() {
         <Modal
           title={`Redefinir senha · ${resetUser.nome}`}
           onClose={() => {
-            if (!busy) setResetUser(null);
+            if (!busy) {
+              setResetUser(null);
+              resetValidation.resetValidation();
+            }
           }}
         >
-          <form onSubmit={reset} className="space-y-4">
+          <form ref={resetValidation.formRef} noValidate onSubmit={reset} className="space-y-4">
+            <FormErrorBanner message={resetValidation.formError} />
             <p className="ef-t13" style={{ color: 'var(--ink2)' }}>
               Ao confirmar, as sessões anteriores deste usuário serão encerradas.
             </p>
-            <Field label="Nova senha">
+            <Field
+              label="Nova senha"
+              error={resetValidation.errorFor('newPassword')}
+              help="Pelo menos 12 caracteres."
+            >
               <input
+                name="newPassword"
+                data-field="newPassword"
                 className="inp"
                 autoFocus
                 autoComplete="new-password"
                 type="password"
                 minLength={12}
                 value={resetPassword}
-                onChange={(e) => setResetPassword(e.target.value)}
+                onBlur={() => resetValidation.handleFieldBlur('newPassword', { newPassword: resetPassword })}
+                onChange={(e) => {
+                  setResetPassword(e.target.value);
+                  resetValidation.handleFieldChange('newPassword', { newPassword: e.target.value });
+                }}
                 required
               />
             </Field>
             <div className="flex justify-end gap-2">
-              <Btn onClick={() => setResetUser(null)} disabled={busy}>
+              <Btn
+                onClick={() => {
+                  setResetUser(null);
+                  resetValidation.resetValidation();
+                }}
+                disabled={busy}
+              >
                 Cancelar
               </Btn>
               <Btn v="primary" type="submit" loading={busy}>

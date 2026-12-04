@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Fuel,
   DollarSign,
@@ -67,9 +67,9 @@ export default function AbastecimentoPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
-  useEffect(() => {
-    setPage(1);
-  }, [month, debouncedPlate, fuelType, pageSize]);
+  const setPageFilters = JSON.stringify([month, debouncedPlate, fuelType, pageSize]);
+  const [currentPageFiltersKey, setPageFiltersKey] = useState(setPageFilters);
+  if (currentPageFiltersKey !== setPageFilters) { setPageFiltersKey(setPageFilters); setPage(1); }
 
   const queryParams = useMemo(
     () => ({
@@ -89,6 +89,7 @@ export default function AbastecimentoPage() {
     staleTimeMs: CACHE_TTL_MS.operational,
     enabled: liveMode,
     fetcher: (signal) => fetchAbastecimentosPaginado(queryParams, signal),
+    prefetchPage: (next, signal) => fetchAbastecimentosPaginado({ ...queryParams, page: Number(next.page) }, signal),
     errorFallback: 'Não foi possível carregar os abastecimentos.',
   });
 

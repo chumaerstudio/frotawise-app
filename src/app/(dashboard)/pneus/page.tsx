@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -47,9 +47,10 @@ import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { ChassisView } from '@/components/chassis/ChassisView';
 import { useFormValidation } from '@/hooks/useFormValidation';
 import { validateInteger } from '@/lib/validation';
+import { useQueryPrefetch } from '@/hooks/useQueryPrefetch';
 import { useCachedQuery } from '@/hooks/useCachedQuery';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
-import { CACHE_TTL_MS } from '@/lib/queryCache';
+import { queryCache, CACHE_TTL_MS } from '@/lib/queryCache';
 import {
   fetchChassiVeiculo,
   fetchPneusPaginado,
@@ -98,6 +99,7 @@ const STATUS_CHIP_TONE: Record<string, 'teal' | 'blue' | 'amber' | 'red' | 'gray
 
 export default function PneusHubPage() {
   const {
+    setTireActionModal,
     company,
     vehicles,
     tires,
@@ -144,6 +146,9 @@ export default function PneusHubPage() {
   } | null>(null);
 
   // Estado do rascunho de montagem em lote no chassi
+  const baseRevision = useRef<string | null>(null);
+  const saveAttempt = useRef<{ body: string; key: string } | null>(null);
+  const kmEdited = useRef(false);
   const [draftOps, setDraftOps] = useState<ChassisDraftOp[]>([]);
   const [batchKmVeiculo, setBatchKmVeiculo] = useState('');
   const [batchIdempotencyKey, setBatchIdempotencyKey] = useState('');
@@ -172,13 +177,13 @@ export default function PneusHubPage() {
   const [allPage, setAllPage] = useState(1);
   const [allPageSize, setAllPageSize] = useState(25);
 
-  useEffect(() => {
-    setStockPage(1);
-  }, [debouncedStockFogo, stockMarca, stockMedida, stockVida, stockLocal, stockPageSize]);
+  const setStockPageFilters = JSON.stringify([debouncedStockFogo, stockMarca, stockMedida, stockVida, stockLocal, stockPageSize]);
+  const [currentStockPageFiltersKey, setStockPageFiltersKey] = useState(setStockPageFilters);
+  if (currentStockPageFiltersKey !== setStockPageFilters) { setStockPageFiltersKey(setStockPageFilters); setStockPage(1); }
 
-  useEffect(() => {
-    setAllPage(1);
-  }, [debouncedAllFogo, allMarca, allMedida, allPlaca, allStatus, allVida, allPageSize]);
+  const setAllPageFilters = JSON.stringify([debouncedAllFogo, allMarca, allMedida, allPlaca, allStatus, allVida, allPageSize]);
+  const [currentAllPageFiltersKey, setAllPageFiltersKey] = useState(setAllPageFilters);
+  if (currentAllPageFiltersKey !== setAllPageFilters) { setAllPageFiltersKey(setAllPageFilters); setAllPage(1); }
 
   const activeVehicle = vehicles.find((v) => v.id === selectedChassisVehicleId) || vehicles[0];
 
@@ -197,14 +202,17 @@ export default function PneusHubPage() {
   const activeVehicleId = activeVehicle?.id;
   const activeVehicleKm = activeVehicle?.kmAtual;
   useEffect(() => {
-    setBatchKmVeiculo(activeVehicleId ? String(activeVehicleKm ?? '') : '');
+    if (!kmEdited.current) setBatchKmVeiculo(activeVehicleId ? String(activeVehicleKm ?? '') : '');
   }, [activeVehicleId, activeVehicleKm]);
+
+  useEffect(() => { kmEdited.current = false; setBatchKmVeiculo(String(activeVehicleKm ?? '')); }, [activeVehicleId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Nova chave de idempotência sempre que o lote muda
   useEffect(() => {
     if (draftOps.length > 0) {
       setBatchIdempotencyKey(crypto.randomUUID());
     } else {
+      baseRevision.current = null;
       setBatchIdempotencyKey('');
       setBatchConflict(null);
     }
@@ -244,6 +252,7 @@ export default function PneusHubPage() {
     staleTimeMs: CACHE_TTL_MS.operational,
     enabled: liveMode && tireHubSubTab === 'stock',
     fetcher: (signal) => fetchPneusPaginado(stockParams, signal),
+    prefetchPage: (next, signal) => fetchPneusPaginado({ ...stockParams, page: Number(next.page) }, signal),
     errorFallback: 'Não foi possível carregar os pneus em estoque.',
   });
 
@@ -270,8 +279,18 @@ export default function PneusHubPage() {
     staleTimeMs: CACHE_TTL_MS.operational,
     enabled: liveMode && tireHubSubTab === 'all',
     fetcher: (signal) => fetchPneusPaginado(allParams, signal),
+    prefetchPage: (next, signal) => fetchPneusPaginado({ ...allParams, page: Number(next.page) }, signal),
     errorFallback: 'Não foi possível carregar os pneus cadastrados.',
   });
+
+  const activeListQuery = tireHubSubTab === 'stock' ? stockQuery : allQuery;
+  useQueryPrefetch(liveMode && (tireHubSubTab === 'chassis' ? !!chassisQuery.data && !chassisQuery.isFetching : !!activeListQuery.data && !activeListQuery.isFetching), [
+    ...[{ resource: 'pneus:estoque', params: stockParams, domains: ['tires', 'chassis'] as const },
+      { resource: 'pneus:todos', params: allParams, domains: ['tires', 'chassis', 'vehicles'] as const }]
+      .filter(item => tireHubSubTab === 'chassis' || item.resource !== (tireHubSubTab === 'stock' ? 'pneus:estoque' : 'pneus:todos'))
+      .map(item => ({ ...item, params: { ...item.params, page: 1 }, staleTimeMs: CACHE_TTL_MS.operational,
+        fetcher: (signal: AbortSignal) => fetchPneusPaginado({ ...item.params, page: 1 }, signal) })),
+  ]);
 
   // Dados persistidos do chassi (API ou DEMO)
   const persistedMounted = useMemo<Pneu[]>(() => {
@@ -345,6 +364,7 @@ export default function PneusHubPage() {
 
   // Guard para troca de veículo / troca de aba quando há alterações pendentes no rascunho
   const guardPendingDraft = (label: string, run: () => void) => {
+    if (savingBatch || saveAttempt.current) return;
     if (draftOps.length === 0) {
       run();
       return;
@@ -353,6 +373,7 @@ export default function PneusHubPage() {
   };
 
   const handleSelectVehicle = (nextVehicleId: string) => {
+    if (savingBatch || saveAttempt.current) return;
     if (nextVehicleId === activeVehicle?.id) return;
     guardPendingDraft('Trocar de veículo', () => {
       setDraftOps([]);
@@ -363,6 +384,7 @@ export default function PneusHubPage() {
   };
 
   const handleSwitchSubTab = (nextTab: 'chassis' | 'stock' | 'all') => {
+    if (savingBatch || saveAttempt.current) return;
     if (nextTab === tireHubSubTab) return;
     if (tireHubSubTab === 'chassis' && draftOps.length > 0) {
       guardPendingDraft('Mudar de aba', () => {
@@ -375,45 +397,50 @@ export default function PneusHubPage() {
     setTireHubSubTab(nextTab);
   };
 
-  // Montar pneu disponível em uma posição (instantâneo no rascunho local!)
-  const handleStageMount = (tire: Pneu, slotCode: string) => {
-    if (!canWriteTires || !activeVehicle) return;
-    if (!isTireEligibleForMounting(tire) && !draftView.effectiveAvailable.some((t) => t.id === tire.id)) {
-      showToast(`O pneu #${tire.fogo} não está elegível para montagem (${tire.classificacao}).`, 'warning');
-      return;
-    }
-    const result = stageMountInDraft(
-      draftOps,
-      persistedMounted,
-      tire,
-      slotCode,
-      activeVehicle.categoria
-    );
-    if (result.error) {
-      showToast(result.error, 'warning');
-      return;
-    }
-    setDraftOps(result.nextOps);
-    setBatchConflict(null);
-    setSelectedTireForActionId(null);
-    setDraggedTireId(null);
+  const reviewOperations = (ops: ChassisDraftOp[], pending = ops.filter(op => !draftOps.some(old => old.id === op.id)), revalidatedRevision?: string) => {
+    if (savingBatch || saveAttempt.current) return;
+    const op = pending[0];
+    if (!op || !activeVehicle) return;
+    const revision = revalidatedRevision ?? baseRevision.current ?? chassisQuery.data?.chassisRevision ?? null;
+    setTireActionModal({
+      tire: op.pneu, targetAction: op.tipo, targetVehicleId: activeVehicle.id,
+      targetSlotCode: op.tipo === 'Mount' ? op.posicao : '',
+      initialDetails: { kmFinal: op.kmFinal ?? null, kmVeiculo: op.kmVeiculo ?? (batchKmVeiculo === '' ? null : Number(batchKmVeiculo)), obs: op.obs ?? '', localEstoque: op.localEstoque ?? 'Prateleira A-01' },
+      onStage: details => {
+        const next = ops.map(item => item.id === op.id ? { ...item, ...details } : item);
+        if (pending.length > 1) { reviewOperations(next, pending.slice(1), revision ?? undefined); return; }
+        baseRevision.current = revision;
+        setDraftOps(next);
+        if (details.kmVeiculo !== null) {
+          kmEdited.current = true;
+          setBatchKmVeiculo(String(Math.max(Number(batchKmVeiculo) || 0, details.kmVeiculo)));
+        }
+        setBatchConflict(null);
+        setSelectedTireForActionId(null);
+        setDraggedTireId(null);
+      },
+    });
   };
 
-  // Retirar pneu do chassi no rascunho
+  const handleStageMount = (tire: Pneu, slotCode: string) => {
+    if (!canWriteTires || !activeVehicle || savingBatch || saveAttempt.current) return;
+    const result = stageMountInDraft(draftOps, persistedMounted, tire, slotCode, activeVehicle.categoria);
+    if (result.error) { showToast(result.error, 'warning'); return; }
+    reviewOperations(result.nextOps);
+  };
+
   const handleStageUnmount = (tire: Pneu) => {
-    if (!canWriteTires || !activeVehicle) return;
-    const nextOps = stageUnmountInDraft(draftOps, persistedMounted, tire, activeVehicle.categoria);
-    setDraftOps(nextOps);
-    setBatchConflict(null);
-    setSelectedTireForActionId(null);
-    setDraggedTireId(null);
+    if (!canWriteTires || !activeVehicle || savingBatch || saveAttempt.current) return;
+    const next = stageUnmountInDraft(draftOps, persistedMounted, tire, activeVehicle.categoria);
+    if (next.length < draftOps.length) setDraftOps(next);
+    else reviewOperations(next);
   };
 
   // Salvar lote de montagem/retirada em uma única transação
   const handleSaveBatch = async () => {
     if (!activeVehicle || draftOps.length === 0 || savingBatch) return;
     const kmNum = batchKmVeiculo.trim() === '' ? null : Number(batchKmVeiculo);
-    if (kmNum !== null && (!Number.isFinite(kmNum) || kmNum < (Number(activeVehicle.kmAtual) || 0))) {
+    if (kmNum !== null && (!Number.isSafeInteger(kmNum) || kmNum < (Number(activeVehicle.kmAtual) || 0))) {
       showToast(
         `O hodômetro não pode ser inferior ao último valor registrado (${formatNumber(activeVehicle.kmAtual)} km).`,
         'error'
@@ -422,24 +449,42 @@ export default function PneusHubPage() {
     }
 
     if (liveMode) {
+      const epoch = queryCache.getEpoch();
       setSavingBatch(true);
       setBatchConflict(null);
       try {
         const payload = buildChassisBatchPayload(
           activeVehicle.id,
-          chassisQuery.data?.chassisRevision ?? null,
+          baseRevision.current,
           kmNum,
           draftOps
         );
-        const res = await submitChassiLote(payload, batchIdempotencyKey || crypto.randomUUID());
+        const body = JSON.stringify(payload);
+        if (saveAttempt.current && saveAttempt.current.body !== body) throw new Error('Repita o lote original antes de editar uma tentativa sem confirmação.');
+        const attempt = saveAttempt.current ?? { body, key: batchIdempotencyKey || crypto.randomUUID() };
+        saveAttempt.current = attempt;
+        const res = await submitChassiLote(payload, attempt.key);
+        if (epoch !== queryCache.getEpoch()) return;
+        invalidateCacheDomains(['chassis', 'tires', 'vehicles', 'alerts', 'dashboard']);
+        setVehicles(prev => prev.map(v => v.id === res.veiculo.id ? res.veiculo : v));
+        setTires(prev => [...prev.filter(t => !res.pneusAtualizados.some(next => next.id === t.id)), ...res.pneusAtualizados]);
+        const previous = chassisQuery.data;
+        if (previous) {
+          const updated = new Map([...previous.montados, ...previous.disponiveis, ...res.pneusAtualizados].map(t => [t.id, t]));
+          chassisQuery.setData({ ...previous, veiculo: res.veiculo, chassisRevision: res.chassisRevision,
+            montados: [...updated.values()].filter(t => t.veiculoAtualId === res.veiculo.id),
+            disponiveis: [...updated.values()].filter(isTireEligibleForMounting) });
+        }
+        saveAttempt.current = null;
         setDraftOps([]);
         setBatchConflict(null);
         setSelectedTireForActionId(null);
-        invalidateCacheDomains(['chassis', 'tires', 'vehicles', 'alerts', 'dashboard']);
         showToast(
           `Configuração do chassi salva (${res.totalOperacoes} movimentaç${res.totalOperacoes === 1 ? 'ão' : 'ões'}).`
         );
       } catch (err) {
+        const status = (err as { response?: { status?: number }; status?: number }).response?.status ?? (err as { status?: number }).status;
+        if (status && status >= 400 && status < 500) saveAttempt.current = null;
         const parsed = extractBatchConflicts(err);
         setBatchConflict(parsed);
         showToast(parsed.summary, 'error');
@@ -451,61 +496,17 @@ export default function PneusHubPage() {
 
     // Modo DEMO: aplica todas as operações atomicamente no store local
     const date = today();
-    const unmounts = draftOps.filter((op): op is Extract<ChassisDraftOp, { tipo: 'Estocar' }> => op.tipo === 'Estocar');
-    const mounts = draftOps.filter((op): op is Extract<ChassisDraftOp, { tipo: 'Mount' }> => op.tipo === 'Mount');
-    const unmountMap = new Map(unmounts.map((u) => [u.pneuId, u]));
-    const mountMap = new Map(mounts.map((m) => [m.pneuId, m]));
-
-    const nextTires = tires.map((t) => {
-      const u = unmountMap.get(t.id);
-      if (u) {
-        return {
-          ...t,
-          classificacao: 'Estocar' as const,
-          veiculoAtualId: '',
-          posicaoAtual: '',
-          localEstoque: u.localEstoque || 'Almoxarifado',
-          historicoVeiculos: [
-            ...(t.historicoVeiculos || []),
-            {
-              id: `batch-est-${Date.now()}-${t.id}`,
-              data: date,
-              tipo: 'Estocar' as const,
-              placa: activeVehicle.placa,
-              modelo: activeVehicle.modelo,
-              veiculoId: activeVehicle.id,
-              kmVeiculo: kmNum,
-              kmRodados: 0,
-              obs: `Retirado da posição ${u.fromPosicao} (lote)`,
-            },
-          ],
-        };
-      }
-      const m = mountMap.get(t.id);
-      if (m) {
-        return {
-          ...t,
-          classificacao: 'Rodando' as const,
-          veiculoAtualId: activeVehicle.id,
-          posicaoAtual: m.posicao,
-          localEstoque: '',
-          historicoVeiculos: [
-            ...(t.historicoVeiculos || []),
-            {
-              id: `batch-mnt-${Date.now()}-${t.id}`,
-              data: date,
-              tipo: 'Mount' as const,
-              placa: activeVehicle.placa,
-              modelo: activeVehicle.modelo,
-              veiculoId: activeVehicle.id,
-              kmVeiculo: kmNum,
-              kmRodados: 0,
-              obs: `Montado na posição ${m.posicao} (lote)`,
-            },
-          ],
-        };
-      }
-      return t;
+    const nextTires = tires.map(t => {
+      const op = draftOps.find(item => item.pneuId === t.id);
+      if (!op) return t;
+      const result = registrarMovimentacao(t, { movId: op.id, tipo: op.tipo, data: date,
+        kmFinal: op.kmFinal ?? null, kmVeiculo: kmNum, placa: activeVehicle.placa, modelo: activeVehicle.modelo,
+        veiculoId: activeVehicle.id, obs: op.obs ?? '' });
+      if (result.erro) throw new Error(result.erro);
+      return { ...result.tire,
+        classificacao: op.tipo === 'Mount' ? 'Rodando' as const : 'Estocar' as const,
+        veiculoAtualId: op.tipo === 'Mount' ? activeVehicle.id : '',
+        posicaoAtual: op.tipo === 'Mount' ? op.posicao : '', localEstoque: op.tipo === 'Mount' ? '' : op.localEstoque };
     });
     setTires(nextTires);
     if (kmNum !== null && kmNum > (Number(activeVehicle.kmAtual) || 0)) {
@@ -1107,6 +1108,9 @@ export default function PneusHubPage() {
             </div>
 
             {/* Barra de lote pendente / conflitos */}
+            {draftOps.length > 0 && baseRevision.current !== chassisQuery.data?.chassisRevision && liveMode && (
+              <p role="status" className="ef-t13">O chassi ou hodômetro foi atualizado durante a edição. Seus valores foram preservados. Revalide as movimentações antes de salvar.</p>
+            )}
             {(draftOps.length > 0 || batchConflict) && canWriteTires && (
               <>
                 <div className={cx('ef-batch-bar', batchConflict && 'has-conflict')} role="region" aria-live="polite">
@@ -1133,11 +1137,12 @@ export default function PneusHubPage() {
                       <span style={{ color: 'var(--ink2)', fontWeight: 600 }}>KM veículo:</span>
                       <input
                         type="number"
+                        disabled={savingBatch || !!saveAttempt.current}
                         min={activeVehicle.kmAtual}
                         className="inp mono"
                         style={{ width: 118, minHeight: 34, padding: '4px 8px' }}
                         value={batchKmVeiculo}
-                        onChange={(e) => setBatchKmVeiculo(e.target.value)}
+                        onChange={(e) => { kmEdited.current = true; setBatchKmVeiculo(e.target.value); }}
                         aria-label="Hodômetro do veículo ao salvar lote"
                       />
                     </label>
@@ -1145,10 +1150,13 @@ export default function PneusHubPage() {
                       <Btn
                         sm
                         icon={RefreshCw}
-                        disabled={savingBatch}
-                        onClick={() => {
-                          setBatchConflict(null);
-                          void chassisQuery.refetch(true);
+                        disabled={savingBatch || !!saveAttempt.current}
+                        onClick={async () => {
+                          const fresh = await fetchChassiVeiculo(activeVehicle.id);
+                          chassisQuery.setData(fresh);
+                          const known = [...fresh.montados, ...fresh.disponiveis];
+                          const updated = draftOps.map(op => ({ ...op, pneu: known.find(t => t.id === op.pneuId) ?? op.pneu }));
+                          reviewOperations(updated, updated, fresh.chassisRevision);
                         }}
                       >
                         Revalidar configuração
@@ -1157,7 +1165,7 @@ export default function PneusHubPage() {
                     <Btn
                       sm
                       icon={RotateCcw}
-                      disabled={savingBatch}
+                      disabled={savingBatch || !!saveAttempt.current}
                       onClick={() => {
                         setDraftOps([]);
                         setBatchConflict(null);
@@ -1195,12 +1203,14 @@ export default function PneusHubPage() {
                         <span>
                           {op.tipo === 'Mount' ? `Montar → ${op.posicao}` : `Retirar de ${op.fromPosicao} → Estoque`}
                         </span>
+                        <button type="button" className="ef-batch-undo-btn" aria-label={`Editar movimentação do pneu #${op.pneu.fogo}`}
+                          disabled={savingBatch || !!saveAttempt.current} onClick={() => reviewOperations(draftOps, [op])}><Pencil size={12} /></button>
                         <button
                           type="button"
                           className="ef-batch-undo-btn"
                           aria-label={`Desfazer operação do pneu #${op.pneu.fogo}`}
                           title="Desfazer esta alteração"
-                          disabled={savingBatch}
+                          disabled={savingBatch || !!saveAttempt.current}
                           onClick={() => {
                             setDraftOps((prev) => undoDraftOp(prev, op.id, activeVehicle.categoria));
                             setBatchConflict(null);

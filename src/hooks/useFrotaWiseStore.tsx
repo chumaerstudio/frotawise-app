@@ -70,7 +70,15 @@ export interface LiveMutationOptions {
   suppressToast?: boolean;
 }
 
+export interface TireDraftDetails {
+  kmFinal: number | null;
+  kmVeiculo: number | null;
+  obs: string;
+  localEstoque: string;
+}
 interface TireActionModalState {
+  onStage?: (details: TireDraftDetails) => void;
+  initialDetails?: TireDraftDetails;
   tire: Pneu;
   targetAction: TipoOperacaoPneu;
   targetVehicleId: string;

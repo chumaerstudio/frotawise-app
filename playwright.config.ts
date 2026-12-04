@@ -13,8 +13,9 @@ export default defineConfig({
   },
   projects: [
     {
-      name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      name: process.env.PLAYWRIGHT_BROWSER === 'firefox' ? 'firefox' : 'chromium',
+      use: process.env.PLAYWRIGHT_BROWSER === 'firefox' ? { ...devices['Desktop Firefox'] }
+        : { ...devices['Desktop Chrome'], channel: process.env.PLAYWRIGHT_CHANNEL },
     },
   ],
 });

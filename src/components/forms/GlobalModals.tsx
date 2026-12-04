@@ -210,11 +210,12 @@ export const GlobalModals: React.FC = () => {
       const errs: Record<string, string> = {};
       if (!tireActionModal) return errs;
       const { tire, targetAction, targetVehicleId } = tireActionModal;
-      const tireNow = tires.find((t) => t.id === tire.id) ?? tire;
+      const tireNow = tireActionModal.onStage ? tire : tires.find((t) => t.id === tire.id) ?? tire;
       const kmInicial = kmInicialDaProximaMovimentacao(tireNow);
       if (draft.actionKmInput !== '') {
         const kmFinal = Number(draft.actionKmInput);
         const calc = calcularKmMovimentacao(kmInicial, kmFinal);
+        if (!Number.isSafeInteger(kmFinal) || (calc.ok && calc.km > 10_000_000)) errs.actionKmInput = 'Informe um KM inteiro dentro do limite de 10.000.000 km por movimentação.';
         if (!calc.ok) errs.actionKmInput = calc.erro;
       }
       const veiculoId =
@@ -287,17 +288,17 @@ export const GlobalModals: React.FC = () => {
       setActionMovId(`mov-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       const currentVehicleId = tireActionModal.targetAction === 'Mount' ? tireActionModal.targetVehicleId : tireActionModal.tire.veiculoAtualId;
       const currentVehicle = vehicles.find((vehicle) => vehicle.id === currentVehicleId);
-      setActionKmVeiculoInput(currentVehicle ? String(currentVehicle.kmAtual || 0) : '');
+      setActionKmVeiculoInput(tireActionModal.initialDetails?.kmVeiculo?.toString() ?? (currentVehicle ? String(currentVehicle.kmAtual || 0) : ''));
       setActionKmVeiculoEdited(false);
-      setActionKmInput('');
-      setActionObsInput('');
-      setActionStockLocInput(tireActionModal.tire.localEstoque || 'Prateleira A-01');
+      setActionKmInput(tireActionModal.initialDetails?.kmFinal?.toString() ?? '');
+      setActionObsInput(tireActionModal.initialDetails?.obs ?? '');
+      setActionStockLocInput((tireActionModal.initialDetails?.localEstoque ?? tireActionModal.tire.localEstoque) || 'Prateleira A-01');
       setActionBandaInput(tireActionModal.tire.tipoBanda || '');
       setActionFornecedorInput('');
       setActionValorInput('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tireActionModal, vehicles]);
+  }, [tireActionModal]);
 
   const emptyVehicle = { placa: '', uf: 'SP', modelo: '', categoria: '', eixos: '3', kmAtual: '', renavam: '', chassi: '', centroCustoId: '' };
   const [vehicleForm, setVehicleForm] = useState(emptyVehicle);
@@ -851,7 +852,7 @@ export const GlobalModals: React.FC = () => {
   const tireActionInfo = () => {
     if (!tireActionModal) return null;
     const { tire, targetAction, targetVehicleId } = tireActionModal;
-    const tireNow = tires.find((t) => t.id === tire.id) ?? tire;
+    const tireNow = tireActionModal.onStage ? tire : tires.find((t) => t.id === tire.id) ?? tire;
     const kmInicial = kmInicialDaProximaMovimentacao(tireNow);
     const kmFinal = actionKmInput === '' ? null : Number(actionKmInput);
     const calc = calcularKmMovimentacao(kmInicial, kmFinal);
@@ -940,6 +941,12 @@ export const GlobalModals: React.FC = () => {
       return;
     }
     const kmVeic = actionKmVeiculoInput === '' ? null : Number(actionKmVeiculoInput);
+
+    if (tireActionModal.onStage) {
+      setTireActionModal(null);
+      tireActionModal.onStage({ kmFinal, kmVeiculo: kmVeic, obs: actionObsInput, localEstoque: actionStockLocInput });
+      return;
+    }
 
     if (liveMode) {
       // Contrato do backend: kmRodados = KM final − KM inicial; kmVeiculo atualiza o hodômetro atomicamente.

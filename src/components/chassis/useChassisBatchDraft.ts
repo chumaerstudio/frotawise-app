@@ -1,3 +1,5 @@
+import { calcularKmMovimentacao, kmInicialDaProximaMovimentacao } from '@/services/pneuKmService';
+import type { TireDraftDetails } from '@/hooks/useFrotaWiseStore';
 import type { Pneu } from '@/types/frotawise';
 import { normalizeChassisSlotCode } from '@/services/veiculosService';
 import { sortAvailableTiresForMounting } from '@/services/pneusAvailability';
@@ -8,7 +10,7 @@ import type {
 } from '@/services/paginatedApi';
 import { FrotaWiseApiError, normalizeApiError } from '@/lib/errors';
 
-export type ChassisDraftOp =
+export type ChassisDraftOp = Partial<TireDraftDetails> & (
   | {
       id: string;
       tipo: 'Mount';
@@ -23,7 +25,9 @@ export type ChassisDraftOp =
       pneu: Pneu;
       fromPosicao: string;
       localEstoque: string;
-    };
+    }
+
+)
 
 export interface ChassisDraftView {
   effectiveMounted: Pneu[];
@@ -265,6 +269,13 @@ export function undoDraftOp(
   return draftOps.filter((op) => op.id !== opId);
 }
 
+function operationKm(op: ChassisDraftOp): number {
+  const result = calcularKmMovimentacao(kmInicialDaProximaMovimentacao(op.pneu), op.kmFinal);
+  if (!result.ok) throw new Error(result.erro);
+  if (!Number.isSafeInteger(result.km) || result.km > 10_000_000) throw new Error('KM da movimentação fora do limite permitido.');
+  return result.km;
+}
+
 /** Monta payload determinístico do lote: retiradas primeiro, montagens depois. */
 export function buildChassisBatchPayload(
   veiculoId: string,
@@ -278,7 +289,9 @@ export function buildChassisBatchPayload(
       tipo: 'Estocar',
       pneuId: op.pneuId,
       localEstoque: op.localEstoque || 'Almoxarifado',
-      obs: `Retirado da posição ${op.fromPosicao} (lote)`,
+      obs: op.obs ?? '',
+      kmRodados: operationKm(op),
+      expectedKmTotal: op.pneu.kmTotal,
     }));
 
   const mounts: ChassisBatchOperationPayload[] = draftOps
@@ -287,7 +300,9 @@ export function buildChassisBatchPayload(
       tipo: 'Mount',
       pneuId: op.pneuId,
       posicao: op.posicao,
-      obs: `Montado na posição ${op.posicao} (lote)`,
+      obs: op.obs ?? '',
+      kmRodados: operationKm(op),
+      expectedKmTotal: op.pneu.kmTotal,
     }));
 
   return {

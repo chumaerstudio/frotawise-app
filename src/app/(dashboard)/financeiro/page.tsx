@@ -62,6 +62,7 @@ import {
 import type { ContaPagar, PagamentoPlano, TipoFinanceiro } from '@/types/frotawise';
 import { totalItensViagem, totalDespesasViagem } from '@/services/viagensService';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
+import { useQueryPrefetch } from '@/hooks/useQueryPrefetch';
 import { useCachedQuery } from '@/hooks/useCachedQuery';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { CACHE_TTL_MS } from '@/lib/queryCache';
@@ -182,13 +183,13 @@ export default function FinanceiroPage() {
   const paymentKey = searchParams.get('pagamento') || '';
 
   // Reset de página quando filtros mudam
-  useEffect(() => {
-    setPage(1);
-  }, [periodo, situacao, categoriaFiltro, debouncedBusca, proximosDias, pageSize]);
+  const pageFilters = JSON.stringify([periodo, situacao, categoriaFiltro, debouncedBusca, proximosDias, pageSize]);
+  const [pageFilterKey, setpageFilterKey] = useState(pageFilters);
+  if (pageFilterKey !== pageFilters) { setpageFilterKey(pageFilters); setPage(1); }
 
-  useEffect(() => {
-    setTripsPage(1);
-  }, [periodo, tripsPageSize]);
+  const tripsPageFilters = JSON.stringify([periodo, tripsPageSize]);
+  const [tripsPageFilterKey, settripsPageFilterKey] = useState(tripsPageFilters);
+  if (tripsPageFilterKey !== tripsPageFilters) { settripsPageFilterKey(tripsPageFilters); setTripsPage(1); }
 
   const payEditValidation = useFormValidation<typeof payForm>(
     (draft) => {
@@ -293,6 +294,19 @@ export default function FinanceiroPage() {
     fetcher: (signal) => fetchFinanceiroViagens(tripsParams, signal),
     errorFallback: 'Não foi possível carregar o faturamento das viagens.',
   });
+
+  useQueryPrefetch(liveMode && !!ledgerQuery.data && !ledgerQuery.isFetching, [
+    ...(ledgerQuery.data?.pagination.hasNext ? [{ resource: 'financeiro:lancamentos', params: { ...ledgerParams, page: page + 1 },
+      domains: ['finance', 'fixedCosts', 'fuelings', 'maintenances', 'fines', 'tires', 'trips'] as const,
+      staleTimeMs: CACHE_TTL_MS.financial, fetcher: (signal: AbortSignal) => fetchFinanceiroLancamentos({ ...ledgerParams, page: page + 1 }, signal) }] : []),
+    ...(['a_vencer', 'vencidos', 'pagos', 'todos'] as const).filter(value => value !== situacao).map(value => {
+      const params = { ...ledgerParams, situacao: value, page: 1, focusKey: undefined,
+        proximosDias: value === 'a_vencer' ? proximosDias ?? undefined : undefined };
+      return { resource: 'financeiro:lancamentos', params,
+        domains: ['finance', 'fixedCosts', 'fuelings', 'maintenances', 'fines', 'tires', 'trips'] as const,
+        staleTimeMs: CACHE_TTL_MS.financial, fetcher: (signal: AbortSignal) => fetchFinanceiroLancamentos(params, signal) };
+    }),
+  ]);
 
   // Fallback local (modo DEMO) com rigorosa paridade de regras e paginação
   const hoje = localToday();

@@ -203,4 +203,17 @@ describe('ScopedQueryCache — performance, deduplicação e isolamento multi-te
     expect(domainsForMutation('put', '/financeiro/pagamentos')).not.toContain('tires');
     expect(domainsForMutation('patch', '/usuarios/123')).toEqual(['users']);
   });
+  it('deduplicates forced refreshes while an identical request is in flight', async () => {
+    const cache = new ScopedQueryCache();
+    cache.setSessionScope({ tenantId: 'a', userId: 'u', permissionFingerprint: 'p' });
+    let release!: (value: number) => void;
+    const fetcher = vi.fn(() => new Promise<number>(resolve => { release = resolve; }));
+    const options = { resource: 'x', domains: ['tires'] as const, staleTimeMs: 1000, force: true, fetcher };
+    const a = cache.fetch(options);
+    const b = cache.fetch(options);
+    release(12);
+    expect(await Promise.all([a, b])).toEqual([12, 12]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
 });

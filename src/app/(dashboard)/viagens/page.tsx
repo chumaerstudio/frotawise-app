@@ -117,9 +117,9 @@ export default function ViagensPage() {
   const [detailTrip, setDetailTrip] = useState<ViagemPaginadaItem | null>(null);
   const handledDeepLink = useRef('');
 
-  useEffect(() => {
-    setPage(1);
-  }, [debouncedPlate, statusFilter, pageSize]);
+  const setPageFilters = JSON.stringify([debouncedPlate, statusFilter, pageSize]);
+  const [currentPageFiltersKey, setPageFiltersKey] = useState(setPageFilters);
+  if (currentPageFiltersKey !== setPageFilters) { setPageFiltersKey(setPageFilters); setPage(1); }
 
   const queryParams = useMemo(
     () => ({
@@ -138,6 +138,7 @@ export default function ViagensPage() {
     staleTimeMs: CACHE_TTL_MS.operational,
     enabled: liveMode,
     fetcher: (signal) => fetchViagensPaginado(queryParams, signal),
+    prefetchPage: (next, signal) => fetchViagensPaginado({ ...queryParams, page: Number(next.page) }, signal),
     errorFallback: 'Não foi possível carregar as viagens.',
   });
 

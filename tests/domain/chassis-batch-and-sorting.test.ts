@@ -185,3 +185,16 @@ describe('Viagens — ordenação operacional antes da paginação', () => {
     expect(sorted.map((t) => t.id)).toEqual(['a1', 'a2', 'c3', 'c2', 'c1']);
   });
 });
+
+
+it('preserves individual kilometers and observations in a batch', () => {
+  const tire = { id: 'one', kmTotal: 200, fogo: '1' } as Pneu;
+  const payload = buildChassisBatchPayload('v', 'revision', 9000, [{
+    id: 'op', tipo: 'Mount', pneuId: tire.id, pneu: tire, posicao: '1E',
+    kmFinal: 350, obs: 'Inspeção concluída',
+  }]);
+  expect(payload.operacoes[0]).toMatchObject({ kmRodados: 150, expectedKmTotal: 200, obs: 'Inspeção concluída' });
+  expect(() => buildChassisBatchPayload('v', 'r', 9000, [{
+    id: 'op', tipo: 'Mount', pneuId: tire.id, pneu: tire, posicao: '1E', kmFinal: 199,
+  }])).toThrow();
+});

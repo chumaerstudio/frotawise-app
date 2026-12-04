@@ -2654,3 +2654,21 @@ select, option, optgroup { color-scheme: inherit; color: var(--ink); background-
     width: 100%;
   }
 }
+
+/* Maintenance uses the available desktop width, keeping full text accessible. */
+.ef .overflow-x-auto .ef-maint-table { min-width: 0; table-layout: fixed; width: 100%; }
+.ef .ef-maint-table :is(th,td) { padding: 10px 8px; white-space: normal; overflow-wrap: anywhere; }
+.ef .ef-maint-table :is(th,td):nth-child(1) { width: 11%; }
+.ef .ef-maint-table :is(th,td):nth-child(2) { width: 15%; }
+.ef .ef-maint-table :is(th,td):nth-child(3) { width: 16%; }
+.ef .ef-maint-table :is(th,td):nth-child(4) { width: 11%; }
+.ef .ef-maint-table :is(th,td):nth-child(6) { width: 14%; white-space: nowrap; }
+.ef .ef-maint-table :is(th,td):nth-child(7) { width: 62px; white-space: nowrap; }
+.ef .ef-maint-table .ef-cell-truncate-wide { white-space: normal; max-width: 100%; overflow: visible; }
+@media(max-width:640px) {
+  .ef .ef-maint-table, .ef .ef-maint-table tbody { display:block; }
+  .ef .ef-maint-table thead { display:none; }
+  .ef .ef-maint-table tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:12px; border-bottom:1px solid var(--line); }
+  .ef .ef-maint-table td:nth-child(n) { min-width:0; width:auto; border:0; text-align:left; padding:5px; }
+  .ef .ef-maint-table td:nth-child(5) { grid-column:1/-1; }
+}

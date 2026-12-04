@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Wrench,
@@ -37,6 +37,8 @@ import { formatDateBR, localToday } from '@/services/financeiroLocal';
 import { costPayload } from '@/services/operacional39Service';
 import type { CustoFixo, Multa } from '@/types/frotawise';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
+import { httpClient } from '@/lib/http/client';
+import { useQueryPrefetch } from '@/hooks/useQueryPrefetch';
 import { useCachedQuery } from '@/hooks/useCachedQuery';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { CACHE_TTL_MS } from '@/lib/queryCache';
@@ -77,7 +79,6 @@ export default function CustosMultasPage() {
     setPendingConfirmation,
     liveMode,
     runLiveMutation,
-    ensureFullDataLoaded,
   } = useEstoquePneus();
 
   const { capabilities } = useAuth();
@@ -115,23 +116,21 @@ export default function CustosMultasPage() {
   const [fixedPage, setFixedPage] = useState(1);
   const [fixedPageSize, setFixedPageSize] = useState(25);
 
-  useEffect(() => {
-    setMaintPage(1);
-  }, [debouncedMaintPlate, maintCategory, maintPageSize]);
-  useEffect(() => {
-    setFinePage(1);
-  }, [debouncedFinePlate, fineStatus, finePageSize]);
-  useEffect(() => {
-    setFixedPage(1);
-  }, [debouncedFixedPlate, fixedPageSize]);
+  const maintPageFilters = JSON.stringify([debouncedMaintPlate, maintCategory, maintPageSize]);
+  const [maintPageFilterKey, setmaintPageFilterKey] = useState(maintPageFilters);
+  if (maintPageFilterKey !== maintPageFilters) { setmaintPageFilterKey(maintPageFilters); setMaintPage(1); }
+  const finePageFilters = JSON.stringify([debouncedFinePlate, fineStatus, finePageSize]);
+  const [finePageFilterKey, setfinePageFilterKey] = useState(finePageFilters);
+  if (finePageFilterKey !== finePageFilters) { setfinePageFilterKey(finePageFilters); setFinePage(1); }
+  const fixedPageFilters = JSON.stringify([debouncedFixedPlate, fixedPageSize]);
+  const [fixedPageFilterKey, setfixedPageFilterKey] = useState(fixedPageFilters);
+  if (fixedPageFilterKey !== fixedPageFilters) { setfixedPageFilterKey(fixedPageFilters); setFixedPage(1); }
 
-  // Carrega vínculos de NIC sob demanda quando o usuário abre detalhes de uma multa no modo API
-  useEffect(() => {
-    if (liveMode && detailFine) {
-      void ensureFullDataLoaded().catch(() => {});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveMode, detailFine]);
+  const fineLinks = useCachedQuery<Multa[]>({
+    resource: 'multas:vinculos', params: { id: detailFine?.id }, domains: ['fines'],
+    staleTimeMs: CACHE_TTL_MS.operational, enabled: liveMode && !!detailFine,
+    fetcher: async signal => (await httpClient.get<Multa[]>(`/multas/${detailFine!.id}/vinculos`, { signal })).data,
+  });
 
   // Consultas paginadas (somente a aba ativa dispara fetch; as demais são servidas do cache quando visitadas)
   const maintParams = useMemo(
@@ -189,6 +188,19 @@ export default function CustosMultasPage() {
     fetcher: (signal) => fetchCustosFixosPaginado(fixedParams, signal),
     errorFallback: 'Não foi possível carregar os custos fixos.',
   });
+
+  const activeQuery = expenseSubTab === 'maintenances' ? maintQuery : expenseSubTab === 'fines' ? finesQuery : fixedQuery;
+  useQueryPrefetch(liveMode && !!activeQuery.data && !activeQuery.isFetching, [
+    ...[{ resource: 'manutencoes:paginado', params: maintParams, domains: ['maintenances', 'vehicles'] as const, fetcher: fetchManutencoesPaginado, query: maintQuery, active: expenseSubTab === 'maintenances' },
+      { resource: 'multas:paginado', params: finesParams, domains: ['fines', 'vehicles'] as const, fetcher: fetchMultasPaginado, query: finesQuery, active: expenseSubTab === 'fines' },
+      { resource: 'custos-fixos:paginado', params: fixedParams, domains: ['fixedCosts', 'finance', 'vehicles'] as const, fetcher: fetchCustosFixosPaginado, query: fixedQuery, active: expenseSubTab === 'fixed' }]
+      .filter(item => !item.active || item.query.data?.pagination.hasNext)
+      .map(item => {
+        const params = { ...item.params, page: item.active ? item.params.page + 1 : 1 };
+        return { resource: item.resource, params, domains: item.domains, staleTimeMs: CACHE_TTL_MS.operational,
+          fetcher: (signal: AbortSignal) => item.fetcher(params, signal) };
+      }),
+  ]);
 
   const plates = useMemo(() => vehicles.map((v) => v.placa).sort(), [vehicles]);
   const vehMap = useMemo(() => new Map(vehicles.map((v) => [v.id, v])), [vehicles]);
@@ -582,8 +594,8 @@ export default function CustosMultasPage() {
                 </Btn>
               </div>
             ) : liveMode && fixedQuery.isLoading && !activeFixed ? (
-              <div className="p-8 text-center ef-t13" style={{ color: 'var(--mute)' }}>
-                Carregando custos fixos…
+              <div className="p-5 space-y-3" role="status" aria-label="Carregando custos fixos…">
+                {[0, 1, 2, 3].map(row => <div key={row} className="ef-skeleton h-10 w-full" />)}
               </div>
             ) : !activeFixed || activeFixed.items.length === 0 ? (
               <Empty
@@ -704,8 +716,8 @@ export default function CustosMultasPage() {
                 </Btn>
               </div>
             ) : liveMode && maintQuery.isLoading && !activeMaint ? (
-              <div className="p-8 text-center ef-t13" style={{ color: 'var(--mute)' }}>
-                Carregando manutenções…
+              <div className="p-5 space-y-3" role="status" aria-label="Carregando manutenções…">
+                {[0, 1, 2, 3].map(row => <div key={row} className="ef-skeleton h-10 w-full" />)}
               </div>
             ) : !activeMaint || activeMaint.items.length === 0 ? (
               <Empty
@@ -723,7 +735,7 @@ export default function CustosMultasPage() {
               />
             ) : (
               <div className="overflow-x-auto">
-                <table className="tbl ef-compact">
+                <table className="tbl ef-compact ef-maint-table">
                   <thead>
                     <tr>
                       <th>O.S. / data</th>
@@ -731,7 +743,6 @@ export default function CustosMultasPage() {
                       <th>Tipo / categoria</th>
                       <th className="ef-tr">KM</th>
                       <th>Descrição</th>
-                      <th>Oficina</th>
                       <th className="ef-tr">Valor</th>
                       {canManageMaint && <th className="ef-tr">Ações</th>}
                     </tr>
@@ -770,12 +781,9 @@ export default function CustosMultasPage() {
                           <span className="ef-cell-truncate-wide" title={m.descricao}>
                             {m.descricao}
                           </span>
+                          <div className="ef-t12" style={{ color: 'var(--mute)' }}>{m.fornecedor || 'Oficina não informada'}</div>
                         </td>
-                        <td style={{ color: 'var(--ink2)' }}>
-                          <span className="ef-cell-truncate" title={m.fornecedor || 'Não informado'}>
-                            {m.fornecedor || '—'}
-                          </span>
-                        </td>
+
                         <td className="mono text-right font-bold whitespace-nowrap">{formatCurrency(m.valor)}</td>
                         {canManageMaint && (
                           <td className="text-right whitespace-nowrap">
@@ -828,8 +836,8 @@ export default function CustosMultasPage() {
                 </Btn>
               </div>
             ) : liveMode && finesQuery.isLoading && !activeFines ? (
-              <div className="p-8 text-center ef-t13" style={{ color: 'var(--mute)' }}>
-                Carregando multas…
+              <div className="p-5 space-y-3" role="status" aria-label="Carregando multas…">
+                {[0, 1, 2, 3].map(row => <div key={row} className="ef-skeleton h-10 w-full" />)}
               </div>
             ) : !activeFines || activeFines.items.length === 0 ? (
               <Empty
@@ -1026,12 +1034,14 @@ export default function CustosMultasPage() {
 
       {detailFine && (
         <FineDetailModal
+          linksLoading={liveMode && fineLinks.isLoading}
+          linksError={fineLinks.error}
           fine={detailFine}
-          fines={fines}
+          fines={liveMode ? fineLinks.data ?? [] : fines}
           plate={plateOf(detailFine.veiculoId)}
           onClose={() => setDetailFine(null)}
           onOpen={(id) => {
-            const target = fines.find((x) => x.id === id) || null;
+            const target = (liveMode ? fineLinks.data ?? [] : fines).find((x) => x.id === id) || null;
             if (target) setDetailFine(target);
           }}
           liveMode={liveMode}
@@ -1042,6 +1052,7 @@ export default function CustosMultasPage() {
 }
 
 function FineDetailModal({
+  linksLoading, linksError,
   fine,
   fines,
   plate,
@@ -1049,6 +1060,8 @@ function FineDetailModal({
   onOpen,
   liveMode,
 }: {
+  linksLoading?: boolean;
+  linksError?: string | null;
   fine: Multa;
   fines: Multa[];
   plate?: string;
@@ -1084,7 +1097,9 @@ function FineDetailModal({
           ))}
         </dl>
 
-        {nic && (
+        {linksLoading && <p role="status">Carregando vínculos…</p>}
+        {linksError && <p role="alert">{linksError}</p>}
+        {nic && !linksLoading && !linksError && (
           <div className="card p-4">
             <div className="ef-t13 font-semibold mb-2">Multa original</div>
             {original ? (
@@ -1108,7 +1123,7 @@ function FineDetailModal({
           </div>
         )}
 
-        {!nic && (
+        {!linksLoading && !linksError && !nic && (
           <div className="card p-4">
             <div className="ef-t13 font-semibold mb-2">NIC vinculadas ({nics.length})</div>
             {nics.length === 0 ? (

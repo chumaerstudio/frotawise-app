@@ -247,7 +247,7 @@ export class ScopedQueryCache {
     }
 
     const existing = this.inFlight.get(key);
-    if (existing && existing.epoch === capturedEpoch && !options.force) {
+    if (existing && existing.epoch === capturedEpoch) {
       return existing.promise as Promise<T>;
     }
 

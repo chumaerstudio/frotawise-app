@@ -21,6 +21,8 @@ import { getTireLimits, getTireRecapStyle } from '@/services/pneusService';
 import {
   aplicarAjusteKm,
   calcularKmMovimentacao,
+  calcularMovimentacaoComRodagem,
+  rodagemDaInstalacao,
   cancelarMovimentacao,
   editarKmFinalMovimentacao,
   kmInicialDaProximaMovimentacao,
@@ -855,10 +857,13 @@ export const GlobalModals: React.FC = () => {
     const tireNow = tireActionModal.onStage ? tire : tires.find((t) => t.id === tire.id) ?? tire;
     const kmInicial = kmInicialDaProximaMovimentacao(tireNow);
     const kmFinal = actionKmInput === '' ? null : Number(actionKmInput);
-    const calc = calcularKmMovimentacao(kmInicial, kmFinal);
     const veiculoId = targetAction === 'Mount' ? (targetVehicleId || tireNow.veiculoAtualId) : tireNow.veiculoAtualId;
     const veiculo = vehicles.find((v) => v.id === veiculoId);
-    return { tireNow, kmInicial, kmFinal, calc, veiculo };
+    const reading = actionKmVeiculoInput === '' ? veiculo?.kmAtual ?? 0 : Number(actionKmVeiculoInput);
+    const settle = ['Estocar', 'Recapar', 'Sucatear'].includes(targetAction);
+    const calc = calcularMovimentacaoComRodagem(tireNow, kmFinal, reading, settle);
+    const mileage = rodagemDaInstalacao(tireNow, reading);
+    return { tireNow, kmInicial, kmFinal, calc, veiculo, mileage, settle };
   };
 
   const applyTireOperation = (
@@ -955,7 +960,7 @@ export const GlobalModals: React.FC = () => {
         const ok = await awaitLive('post', `/pneus/${tire.id}/operacao`, {
           targetAction, targetVehicleId: targetAction === 'Mount' ? targetVehicleId : null,
           targetSlotCode: targetAction === 'Mount' ? targetSlotCode : null,
-          ...vehicleReading, kmRodados: kmFinal === null ? null : calc.km,
+          ...vehicleReading, kmRodados: kmFinal === null ? null : kmFinal - kmInicial,
           localEstoque: actionStockLocInput || 'Almoxarifado Geral', tipoBanda: actionBandaInput || null,
           fornecedor: actionFornecedorInput || null, valor: Math.max(0, Number(actionValorInput) || 0), obs: actionObsInput,
         }, 'Movimentação do pneu registrada.', true, actionMovId, {
@@ -2151,10 +2156,18 @@ export const GlobalModals: React.FC = () => {
             {(() => {
               const info = tireActionInfo();
               if (!info) return null;
-              const { kmInicial, calc, veiculo } = info;
+              const { kmInicial, calc, veiculo, mileage, settle } = info;
               return (
                 <>
-                  <div className="grid grid-cols-3 gap-3">
+                  {settle && (
+                    <div className="card p-3 space-y-1" role="status">
+                      <div>Hodômetro de referência · {mileage.reference === null ? 'Sem referência verificável' : formatNumber(mileage.reference) + ' km'}</div>
+                      <div>Distância percorrida · {formatNumber(mileage.travelled)} km</div>
+                      <div>Já contabilizado · {formatNumber(mileage.accounted)} km</div>
+                      <div>KM após a movimentação · {calc.ok ? formatNumber(calc.kmFinal) + ' km' : 'Revise os valores'}</div>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <Field label="KM inicial do pneu (automático)">
                       <input
                         readOnly
@@ -2165,7 +2178,8 @@ export const GlobalModals: React.FC = () => {
                       />
                     </Field>
                     <Field
-                      label="KM final do pneu"
+                      label={settle ? "KM final do pneu (ajuste opcional)" : "KM final do pneu"}
+                      help={settle ? "A distância pendente da instalação será consolidada automaticamente." : undefined}
                       error={tireActionValidation.errorFor('actionKmInput') || (!calc.ok ? calc.erro : undefined)}
                     >
                       <input
@@ -2174,7 +2188,7 @@ export const GlobalModals: React.FC = () => {
                         data-field="actionKmInput"
                         min={kmInicial}
                         className="inp mono"
-                        placeholder={String(kmInicial)}
+                        placeholder={String(settle && calc.ok ? calc.kmFinal : kmInicial)}
                         autoFocus
                         value={actionKmInput}
                         onBlur={() =>
@@ -2187,7 +2201,7 @@ export const GlobalModals: React.FC = () => {
                           const nextVal = e.target.value;
                           setActionKmInput(nextVal);
                           let nextKmVeic = actionKmVeiculoInput;
-                          if (!actionKmVeiculoEdited && veiculo) {
+                          if (!actionKmVeiculoEdited && veiculo && !['Estocar', 'Recapar', 'Sucatear'].includes(tireActionModal.targetAction)) {
                             const parsed = nextVal === '' ? null : Number(nextVal);
                             const delta = parsed !== null && Number.isFinite(parsed) && parsed >= kmInicial ? parsed - kmInicial : 0;
                             nextKmVeic = String((Number(veiculo.kmAtual) || 0) + delta);
@@ -2221,7 +2235,7 @@ export const GlobalModals: React.FC = () => {
                       } km)`}
                       error={tireActionValidation.errorFor('actionKmVeiculoInput')}
                       help={
-                        veiculo && calc.ok && calc.km > 0 && !actionKmVeiculoEdited
+                        !settle && veiculo && calc.ok && calc.km > 0 && !actionKmVeiculoEdited
                           ? `Somando +${formatNumber(calc.km)} km automaticamente ao hodômetro de ${veiculo.placa}. Você pode ajustar se necessário.`
                           : undefined
                       }

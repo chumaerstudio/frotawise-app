@@ -24,7 +24,7 @@ import {
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { useAuth } from '@/hooks/useAuth';
 import { formatNumber, today } from '@/services/api';
-import { registrarMovimentacao } from '@/services/pneuKmService';
+import { registrarMovimentacao, rodagemDaInstalacao } from '@/services/pneuKmService';
 import { getTireLimits, getTireRecapStyle, getTireRecapLegend } from '@/services/pneusService';
 import { getVehicleChassisSlots, normalizeChassisSlotCode } from '@/services/veiculosService';
 import {
@@ -594,21 +594,7 @@ export default function PneusHubPage() {
       return;
     }
     const kmVehicle = Number(activeVehicle.kmAtual) || 0;
-    const projectedKm = (tire: Pneu) => {
-      const lastReading = [...(tire.historicoVeiculos || [])]
-        .reverse()
-        .find(
-          (movement) =>
-            !movement.cancelada &&
-            movement.veiculoId === activeVehicle.id &&
-            movement.kmVeiculo != null &&
-            Number.isFinite(Number(movement.kmVeiculo))
-        )?.kmVeiculo;
-      return (
-        Math.max(0, Number(tire.kmTotal) || 0) +
-        (lastReading == null ? 0 : Math.max(0, kmVehicle - Number(lastReading)))
-      );
-    };
+    const projectedKm = (tire: Pneu) => tire.kmTotal + rodagemDaInstalacao(tire, kmVehicle).pending;
     swapValidation.resetValidation();
     setSwapDraft({
       key: crypto.randomUUID(),

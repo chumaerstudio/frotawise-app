@@ -6,6 +6,7 @@ import {
   kmConsistente,
   kmInicialDaProximaMovimentacao,
   registrarMovimentacao,
+  rodagemDaInstalacao,
   somaKmValidos,
   aplicarAjusteKm,
 } from '@/services/pneuKmService';
@@ -357,5 +358,24 @@ describe('Custo fixo por veículo ↔ Financeiro', () => {
     expect(validarCustoFixo({ veiculoId: 'v', descricao: 'x', valorMensal: 0, diaVencimento: 5, inicio: '2026-01', fim: null })).toMatch(/valor/i);
     expect(validarCustoFixo({ veiculoId: 'v', descricao: 'x', valorMensal: 1, diaVencimento: 5, inicio: '2026-05', fim: '2026-01' })).toMatch(/final/i);
     expect(validarCustoFixo({ veiculoId: 'v', descricao: 'x', valorMensal: 1, diaVencimento: 5, inicio: '2026-01', fim: null })).toBe('');
+  });
+});
+
+
+describe('consolidação da distância percorrida durante a instalação', () => {
+  it('desconta KM intermediário e respeita edição e cancelamento', () => {
+    let t = {
+      id: 'p', kmTotal: 0, veiculoAtualId: 'v', hodometroInstalacaoKm: 201573,
+      historicoVeiculos: [{ id: 'mount', tipo: 'Mount', veiculoId: 'v', kmVeiculo: 201573, kmRodados: 0 }],
+    } as unknown as Pneu;
+    t = registrarMovimentacao(t, { movId: 'km', tipo: 'AddKm', data: '2026-12-04', kmFinal: 4000, kmVeiculo: 205573, placa: 'ABC', modelo: 'M', veiculoId: 'v', obs: '' }).tire;
+    expect(rodagemDaInstalacao(t, 211573).pending).toBe(6000);
+    t = editarKmFinalMovimentacao(t, 'km', 5000).tire;
+    expect(rodagemDaInstalacao(t, 211573).pending).toBe(5000);
+    t = cancelarMovimentacao(t, 'km', '2026-12-04').tire;
+    expect(rodagemDaInstalacao(t, 211573).pending).toBe(10000);
+    t = registrarMovimentacao(t, { movId: 'out', tipo: 'Estocar', data: '2026-12-04', kmFinal: null, kmVeiculo: 211573, placa: 'ABC', modelo: 'M', veiculoId: 'v', obs: '' }).tire;
+    expect(t.kmTotal).toBe(10000);
+    expect(t.historicoVeiculos.at(-1)?.kmRodados).toBe(10000);
   });
 });

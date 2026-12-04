@@ -135,3 +135,26 @@ test('Financeiro antecipa as situações e a próxima página com as chaves da c
   await page.screenshot({ path: info.outputPath('financeiro-prefetch.png') });
   expect(errors).toEqual([]);
 });
+
+test('retirada apresenta a distância automática sem requisitar uma operação individual', async ({ page, baseURL }, info) => {
+  const { vehicle, tires } = await fixture(page, baseURL!);
+  vehicle.kmAtual = 211573;
+  const tire = { ...tires[0], kmTotal: 0, veiculoAtualId: vehicle.id, posicaoAtual: 'E1-DIR',
+    classificacao: 'Rodando', hodometroInstalacaoKm: 201573,
+    historicoVeiculos: [{ id: 'mount', tipo: 'Mount', veiculoId: vehicle.id,
+      hodometroInstalacaoKm: 201573, kmVeiculo: 201573, kmInicial: 0, kmFinal: 0, kmRodados: 0 }] };
+  await page.route('**/api/pneus/chassi/**', route => route.fulfill({ json: { veiculo: vehicle, chassisRevision: 'base', montados: [tire], disponiveis: [] } }));
+  let individualWrites = 0;
+  page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/operacao')) individualWrites++; });
+  await page.goto('/pneus');
+  await page.locator('.ef-chassis-preview .tire').first().click();
+  await page.getByRole('button', { name: 'Retirar pneu (lote)', exact: true }).click();
+  const modal = page.getByRole('dialog');
+  await expect(modal.getByText('Hodômetro de referência · 201.573 km')).toBeVisible();
+  await expect(modal.getByText('Distância percorrida · 10.000 km')).toBeVisible();
+  await expect(modal.getByText('KM após a movimentação · 10.000 km')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('retirada-automatica.png'), animations: 'disabled' });
+  await modal.getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(page.locator('.ef-batch-item-pill')).toHaveCount(1);
+  expect(individualWrites).toBe(0);
+});

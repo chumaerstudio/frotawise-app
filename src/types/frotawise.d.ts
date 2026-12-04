@@ -86,6 +86,8 @@ export interface CentroCusto {
 }
 
 export interface HistoricoPneu {
+  hodometroInstalacaoKm?: number | null;
+  hodometroRetiradaKm?: number | null;
   id?: string;
   veiculoId?: string;
   placa?: string;
@@ -153,6 +155,7 @@ export interface Pneu {
   sulcoMm: number;
   recapagens: number;
   kmTotal: number;
+  hodometroInstalacaoKm?: number | null;
   classificacao: ClassificacaoPneu;
   veiculoAtualId: string;
   posicaoAtual: string;

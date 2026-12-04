@@ -7,8 +7,8 @@ import type { HistoricoPneu, Pneu, TipoOperacaoPneu } from '@/types/frotawise';
  *
  * O KM inicial de uma nova movimentação é sempre o último KM rodado do próprio
  * pneu (`kmTotal`), nunca digitado e nunca o hodômetro do veículo. O KM do
- * pneu só é alterado por movimentações individuais gravadas no histórico do
- * pneu — isso vale para qualquer posição, inclusive o estepe.
+ * pneu é consolidado nas movimentações. A saída desconta as distâncias já
+ * registradas desde a instalação. O backend confirma o cálculo autoritativo.
  *
  * Todas as funções são puras: recebem o pneu e devolvem um novo pneu.
  */
@@ -26,7 +26,7 @@ export interface MovimentacaoPneuInput {
   movId: string;
   tipo: TipoOperacaoPneu;
   data: string;
-  /** KM final do pneu. `null`/vazio = movimentação sem KM (0 km). */
+  /** KM final informado. Vazio preserva a consolidação automática na saída. */
   kmFinal: number | null;
   placa: string;
   modelo: string;
@@ -73,6 +73,33 @@ export function calcularKmMovimentacao(
 
 const fmt = (n: number) => new Intl.NumberFormat('pt-BR').format(n);
 
+export function rodagemDaInstalacao(tire: Pneu, kmVeiculo: number) {
+  const history = tire.historicoVeiculos ?? [];
+  let start = -1;
+  for (let index = history.length - 1; index >= 0; index--) {
+    const row = history[index];
+    if (row.tipo === 'Mount' && row.veiculoId === tire.veiculoAtualId &&
+      (tire.hodometroInstalacaoKm == null || (row.hodometroInstalacaoKm ?? row.kmVeiculo) === tire.hodometroInstalacaoKm)) {
+      start = index;
+      break;
+    }
+  }
+  const mount = history[start];
+  const reference = tire.veiculoAtualId && mount ? mount.hodometroInstalacaoKm ?? mount.kmVeiculo ?? null : null;
+  const travelled = reference === null ? 0 : Math.max(0, kmVeiculo - reference);
+  const accounted = history.slice(start + 1).filter(row => !row.cancelada).reduce((sum, row) => sum + (row.kmRodados ?? 0), 0);
+  return { reference, travelled, accounted, pending: reference === null ? 0 : Math.max(0, travelled - accounted) };
+}
+
+export function calcularMovimentacaoComRodagem(tire: Pneu, kmFinal: number | null, kmVeiculo: number, settle: boolean) {
+  const initial = kmInicialDaProximaMovimentacao(tire);
+  const manual = calcularKmMovimentacao(initial, kmFinal);
+  if (!manual.ok) return manual;
+  const mileage = rodagemDaInstalacao(tire, kmVeiculo);
+  const km = settle ? Math.max(manual.km, mileage.pending) : manual.km;
+  return { ok: true as const, km, kmFinal: initial + km };
+}
+
 export function registrarMovimentacao(
   tire: Pneu,
   input: MovimentacaoPneuInput
@@ -82,7 +109,8 @@ export function registrarMovimentacao(
     return { tire, duplicada: true };
   }
   const kmInicial = kmInicialDaProximaMovimentacao(tire);
-  const calc = calcularKmMovimentacao(kmInicial, input.kmFinal);
+  const calc = calcularMovimentacaoComRodagem(tire, input.kmFinal, input.kmVeiculo ?? 0,
+    ['Estocar', 'Recapar', 'Sucatear'].includes(input.tipo));
   if (!calc.ok) return { tire, erro: calc.erro };
 
   const entrada: HistoricoPneu = {
@@ -91,6 +119,7 @@ export function registrarMovimentacao(
     placa: input.placa,
     modelo: input.modelo,
     veiculoId: input.veiculoId,
+    hodometroInstalacaoKm: input.tipo === 'Mount' ? input.kmVeiculo : tire.hodometroInstalacaoKm,
     kmInicial,
     kmFinal: calc.kmFinal,
     kmRodados: calc.km,
@@ -105,6 +134,7 @@ export function registrarMovimentacao(
     tire: {
       ...tire,
       kmTotal: kmInicial + calc.km,
+      hodometroInstalacaoKm: input.tipo === 'Mount' ? input.kmVeiculo : tire.hodometroInstalacaoKm,
       historicoVeiculos: [...historico, entrada],
     },
     kmMovimentacao: calc.km,

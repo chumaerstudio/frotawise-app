@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Database,
   Download,
@@ -60,10 +60,18 @@ export default function MalhaPneusConfigPage() {
     showToast,
     handleExportBackup,
     liveMode,
+    ensureFullDataLoaded,
     runLiveMutation,
     runLiveRequest,
     pendingMutationCount,
   } = useEstoquePneus();
+
+  useEffect(() => {
+    if (liveMode) {
+      void ensureFullDataLoaded().catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveMode]);
   const { capabilities, revalidarSessao } = useAuth();
 
   const canViewCompanySettings = !liveMode || capabilities.canViewCompanySettings;

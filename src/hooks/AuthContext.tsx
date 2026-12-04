@@ -13,6 +13,7 @@ import type { AuthenticatedUserDTO, UserCapabilities } from '@/types/domain';
 import { httpClient } from '@/lib/http/client';
 import { formatRetryAfterWait } from '@/lib/errors';
 import { clearSessionScopedCaches } from '@/lib/queryKeys';
+import { buildPermissionFingerprint, queryCache } from '@/lib/queryCache';
 import { getClientEnv } from '@/config/env';
 import { DEMO_ADMIN_CAPABILITIES, EMPTY_CAPABILITIES } from '@/lib/permissions';
 
@@ -70,11 +71,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const prevDash = prevDashboardAccess.current;
     const nextDash = Boolean(nextUser.capabilities.canAccessDashboard);
     prevDashboardAccess.current = nextDash;
+    queryCache.setSessionScope({
+      tenantId: nextUser.tenantId,
+      userId: nextUser.id,
+      permissionFingerprint: buildPermissionFingerprint(
+        nextUser.papel,
+        nextUser.capabilities as unknown as Record<string, boolean>
+      ),
+    });
     setUser(nextUser);
     setStatus('authenticated');
     setRetryAfterSeconds(null);
     setErrorMessage(null);
     if (prevDash === true && nextDash === false && typeof window !== 'undefined') {
+      queryCache.invalidateDomains(['dashboard']);
       window.dispatchEvent(new Event('frotawise:dashboard-revoked'));
     }
   }, []);
@@ -149,7 +159,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const checkSession = useCallback(
     async (silent = true) => {
-      return fetchSession(silent, true);
+      // Navegações silenciosas respeitam o throttle (12s); chamadas explícitas (silent=false) forçam validação imediata.
+      return fetchSession(silent, !silent);
     },
     [fetchSession]
   );

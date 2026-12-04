@@ -32,8 +32,9 @@
 .ef .tbl th{padding:11px 16px;font-size:12px;font-weight:600;color:var(--mute);background:var(--card2);border-bottom:1px solid var(--line);white-space:nowrap}
 .ef .tbl td{padding:13px 16px;border-bottom:1px solid var(--line2);vertical-align:middle}
 .ef .tbl tbody tr{transition:background .12s}.ef .tbl tbody tr:hover{background:var(--row-hover)}.ef .tbl tbody tr:last-child td{border-bottom:0}
-.ef .plate{display:inline-flex;align-items:center;gap:6px;font-family:'JetBrains Mono',monospace;font-weight:700;border:1.5px solid var(--ink);border-radius:6px;padding:2px 8px;background:var(--card)}
-.ef .plate i{font-style:normal;font-size:10px;background:var(--blue);color:#fff;border-radius:3px;padding:0 4px}
+.ef .plate{display:inline-flex;align-items:center;gap:6px;font-family:'JetBrains Mono',ui-monospace,monospace;font-weight:700;font-size:12.5px;line-height:1.2;letter-spacing:.02em;white-space:nowrap;flex-shrink:0;min-width:max-content;border:1.5px solid var(--ink);border-radius:6px;padding:2px 8px;background:var(--card);color:var(--ink)}
+.ef .plate .plate-code{white-space:nowrap}
+.ef .plate i{font-style:normal;font-size:10px;line-height:1.35;background:var(--blue);color:#fff;border-radius:3px;padding:0 4px;white-space:nowrap;flex-shrink:0}
 .ef .nav{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:10px 12px;border-radius:10px;color:#AFC0D8;font-weight:500;font-size:13.5px;position:relative;transition:background .15s,color .15s;white-space:nowrap;cursor:pointer}
 .ef .nav:hover{background:rgba(255,255,255,.06);color:#fff}
 .ef .nav-on{background:rgba(255,255,255,.1);color:#fff}
@@ -1842,4 +1843,814 @@ select, option, optgroup { color-scheme: inherit; color: var(--ink); background-
   color: var(--red-ink);
   font-size: 13px;
   line-height: 1.45;
+}
+
+/* =====================================================================
+   ManagerWise Refinamento Operacional — Foco, Dropdowns, Paginação,
+   Financeiro Corporativo, Tabelas com Altura Controlada e Chassi em Lote
+   ===================================================================== */
+
+:root {
+  --focus-ring: rgba(8, 128, 95, 0.22);
+  --focus-ring-danger: rgba(200, 55, 45, 0.22);
+}
+:root[data-theme=dark] {
+  --focus-ring: rgba(24, 179, 137, 0.28);
+  --focus-ring-danger: rgba(217, 71, 61, 0.28);
+}
+
+/* 1. Foco visual unificado: sem borda quadrada interna dentro de wrappers arredondados */
+.ef .inp:focus,
+.ef .inp:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 0;
+  border-color: var(--teal);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.ef .inp.inp-invalid:focus,
+.ef .inp.inp-invalid:focus-visible,
+.ef .inp[aria-invalid="true"]:focus,
+.ef .inp[aria-invalid="true"]:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--red);
+  box-shadow: 0 0 0 3px var(--focus-ring-danger);
+}
+.ef .ef-list-search,
+.ef .ef-dash-filter-pill,
+.ef .ef-period,
+.ef .ef-global-search-input,
+.ef .ef-select-search {
+  transition: border-color var(--motion-control) var(--ease-out), box-shadow var(--motion-control) var(--ease-out), background-color var(--motion-control) var(--ease-out);
+}
+.ef .ef-list-search:focus-within,
+.ef .ef-dash-filter-pill:focus-within,
+.ef .ef-period:focus-within,
+.ef .ef-global-search-input:focus-within,
+.ef .ef-select-search:focus-within {
+  border-color: var(--teal);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.ef .ef-list-search input:focus,
+.ef .ef-list-search input:focus-visible,
+.ef .ef-dash-filter-pill select:focus,
+.ef .ef-dash-filter-pill select:focus-visible,
+.ef .ef-period select:focus,
+.ef .ef-period select:focus-visible,
+.ef .ef-global-search-input input:focus,
+.ef .ef-global-search-input input:focus-visible,
+.ef .ef-select-search input:focus,
+.ef .ef-select-search input:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border: 0;
+}
+.ef .ef-plate-filter {
+  width: min(220px, 100%);
+  min-width: 185px;
+}
+
+/* 2. Componente compartilhado AppSelect (Dropdown acessível em Portal) */
+.ef .ef-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 39px;
+  min-width: 148px;
+  max-width: 100%;
+  padding: 0 11px;
+  border: 1px solid var(--line3);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--motion-control) var(--ease-out), background-color var(--motion-control) var(--ease-out), box-shadow var(--motion-control) var(--ease-out);
+}
+.ef .ef-select-trigger:hover:not(:disabled) {
+  border-color: var(--line4);
+  background: var(--card2);
+}
+.ef .ef-select-trigger:focus-visible,
+.ef .ef-select-trigger.is-open {
+  outline: 2px solid transparent;
+  border-color: var(--teal);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.ef .ef-select-trigger.is-invalid {
+  border-color: var(--red);
+  box-shadow: 0 0 0 3px var(--focus-ring-danger);
+}
+.ef .ef-select-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.ef .ef-select-trigger.is-pill {
+  min-height: 38px;
+  border-radius: 10px;
+  border-color: var(--line);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 0 12px;
+}
+.ef .ef-select-trigger.is-compact {
+  min-height: 32px;
+  min-width: 112px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ef .ef-select-icon {
+  color: var(--ink2);
+  flex-shrink: 0;
+}
+.ef .ef-select-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ef .ef-select-value.is-placeholder {
+  color: var(--mute);
+  font-weight: 400;
+}
+.ef .ef-select-chevron {
+  color: var(--mute);
+  flex-shrink: 0;
+  transition: transform var(--motion-control) var(--ease-out);
+}
+.ef .ef-select-chevron.is-open {
+  transform: rotate(180deg);
+  color: var(--teal);
+}
+.ef .ef-select-menu {
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(6, 16, 32, 0.2);
+  overflow: hidden;
+}
+:root[data-theme=dark] .ef .ef-select-menu {
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45);
+}
+.ef .ef-select-menu[data-closing] {
+  animation: ef-close 140ms ease-in both;
+}
+.ef .ef-select-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  min-height: 34px;
+  margin-bottom: 5px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--card2);
+  color: var(--mute);
+  flex-shrink: 0;
+}
+.ef .ef-select-search input {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  border: 0;
+}
+.ef .ef-select-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  outline: none;
+  scrollbar-width: thin;
+}
+.ef .ef-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 35px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+.ef .ef-select-option:hover:not(:disabled),
+.ef .ef-select-option.is-active:not(:disabled) {
+  background: var(--card2);
+}
+.ef .ef-select-option.is-selected {
+  background: var(--teal-wash);
+  color: var(--teal-ink);
+  font-weight: 600;
+}
+.ef .ef-select-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ef .ef-select-option-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ef .ef-select-option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ef .ef-select-option-desc {
+  font-size: 11px;
+  color: var(--mute);
+  margin-top: 1px;
+}
+.ef .ef-select-check {
+  color: var(--teal);
+  flex-shrink: 0;
+}
+.ef .ef-select-empty {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+
+/* 3. Paginação corporativa compartilhada */
+.ef .ef-pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line2);
+  background: var(--card);
+  font-size: 12.5px;
+  color: var(--mute);
+}
+.ef .ef-pagination-bar.is-compact {
+  padding: 10px 14px;
+  font-size: 12px;
+}
+.ef .ef-pagination-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ef .ef-pagination-info b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.ef .ef-pagination-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--teal-ink);
+  font-weight: 600;
+  font-size: 12px;
+}
+.ef .ef-pagination-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-left: auto;
+}
+.ef .ef-pagination-page-label {
+  font-size: 12px;
+  color: var(--ink2);
+  white-space: nowrap;
+}
+.ef .ef-pagination-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ef .ef-page-numbers {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.ef .ef-page-btn,
+.ef .ef-page-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line3);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.ef .ef-page-num {
+  min-width: 32px;
+  padding: 0 7px;
+}
+.ef .ef-page-btn:hover:not(:disabled),
+.ef .ef-page-num:hover:not(:disabled) {
+  background: var(--card2);
+  border-color: var(--line4);
+}
+.ef .ef-page-num.is-active {
+  background: var(--pet);
+  border-color: var(--pet);
+  color: #fff;
+}
+:root[data-theme=dark] .ef .ef-page-num.is-active {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: #052019;
+}
+.ef .ef-page-btn:disabled,
+.ef .ef-page-num:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ef .ef-page-ellipsis {
+  padding: 0 4px;
+  color: var(--mute);
+  user-select: none;
+}
+
+/* 4. Tabelas corporativas, truncamento controlado e altura máxima com header sticky */
+.ef .ef-scroll-table {
+  max-height: min(500px, 58vh);
+  overflow-y: auto;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+.ef .ef-scroll-table.is-compact {
+  max-height: min(440px, 50vh);
+}
+.ef .ef-scroll-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--card2);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.ef .ef-cell-plate {
+  white-space: nowrap;
+  min-width: 132px;
+}
+.ef .ef-cell-truncate {
+  display: block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ef .ef-cell-truncate-wide {
+  display: block;
+  max-width: 310px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 5. Financeiro corporativo redesenhado (sem gradientes, ondas ou duplicações) */
+.ef .ef-fin-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+}
+.ef .ef-fin-header-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ef .ef-fin-header-title h2 {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.ef .ef-fin-header-title p {
+  font-size: 12px;
+  color: var(--mute);
+  margin-top: 2px;
+}
+.ef .ef-fin-alert-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ef .ef-fin-alert-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.ef .ef-fin-alert-pill:hover {
+  background: var(--card2);
+  border-color: var(--line4);
+}
+.ef .ef-fin-alert-pill.is-red {
+  border-color: var(--red-soft);
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+.ef .ef-fin-alert-pill.is-amber {
+  border-color: var(--amber-soft);
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+.ef .ef-fin-alert-pill.is-active {
+  box-shadow: 0 0 0 2px var(--teal);
+}
+.ef .ef-fin-workspace-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line2);
+}
+.ef .ef-fin-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--soft);
+  flex-wrap: wrap;
+}
+.ef .ef-fin-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--ink2);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+.ef .ef-fin-tab:hover {
+  color: var(--ink);
+}
+.ef .ef-fin-tab.is-active {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(11, 35, 66, 0.12);
+}
+.ef .ef-fin-tab-count {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--ink2);
+}
+.ef .ef-fin-tab.is-active .ef-fin-tab-count {
+  background: var(--teal-soft);
+  color: var(--teal-ink);
+}
+.ef .ef-fin-tab.is-danger .ef-fin-tab-count {
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+.ef .ef-fin-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 11px 18px;
+  border-bottom: 1px solid var(--line2);
+  background: var(--card2);
+}
+.ef .ef-fin-analytics-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 18px;
+  align-items: start;
+}
+@media (max-width: 1540px) {
+  .ef .ef-fin-analytics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Acabamento fino: ações compactas no Financeiro e densidade equilibrada em tabelas largas */
+.ef .ef-financeiro .ef-fin-actions {
+  min-width: auto;
+  gap: 6px;
+}
+.ef .ef-financeiro .ef-fin-actions .btn-primary {
+  min-width: auto;
+  min-height: 34px;
+  padding: 5px 14px;
+}
+.ef .tbl.ef-compact th {
+  padding: 10px 10px;
+  font-size: 11.5px;
+}
+.ef .tbl.ef-compact td {
+  padding: 11px 10px;
+  font-size: 13px;
+}
+.ef .tbl.ef-compact th:first-child,
+.ef .tbl.ef-compact td:first-child {
+  padding-left: 16px;
+}
+.ef .tbl.ef-compact th:last-child,
+.ef .tbl.ef-compact td:last-child {
+  padding-right: 16px;
+}
+.ef .ef-desktop-fuel-table th,
+.ef .ef-desktop-fuel-table td {
+  padding: 10px 8px;
+  font-size: 12.5px;
+}
+.ef .ef-desktop-fuel-table .ef-cell-plate {
+  min-width: 122px;
+}
+.ef .ef-desktop-fuel-table .ef-cell-truncate {
+  max-width: 132px;
+}
+
+/* 6. Indicador compacto de capacidade comercial (Veículos) */
+.ef .ef-capacity-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.ef .ef-capacity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--card2);
+  color: var(--ink2);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.ef .ef-capacity-pill.is-limit {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+.ef .ef-capacity-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 70;
+  width: min(320px, calc(100vw - 32px));
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 36px rgba(6, 16, 32, 0.2);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink2);
+}
+.ef .ef-capacity-popover b {
+  display: block;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+
+/* 7. Pneus: filtros compactos, grupos por vida e montagem em lote no chassi */
+.ef .ef-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line2);
+  background: var(--card2);
+}
+.ef .ef-tire-fogo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.ef .ef-tire-life-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.ef .ef-tire-slot-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--ink2);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ef .ef-stock-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  background: var(--card2);
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  scrollbar-width: thin;
+}
+.ef .ef-stock-group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--mute);
+  margin-bottom: 6px;
+}
+.ef .ef-stock-group-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ef .ef-stock-group-items .tire {
+  flex: 0 0 80px;
+}
+.ef .ef-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 18px;
+  background: var(--teal-wash);
+  border-bottom: 1px solid var(--teal-soft2);
+}
+.ef .ef-batch-bar.has-conflict {
+  background: var(--red-soft);
+  border-bottom-color: var(--red);
+}
+.ef .ef-batch-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 18px;
+  background: var(--card2);
+  border-bottom: 1px solid var(--line2);
+}
+.ef .ef-batch-item-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  font-size: 12px;
+  color: var(--ink);
+}
+.ef .ef-batch-item-pill.is-conflict {
+  border-color: var(--red);
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+.ef .ef-batch-undo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--soft);
+  color: var(--ink2);
+  cursor: pointer;
+  font-size: 11px;
+}
+.ef .ef-batch-undo-btn:hover {
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+.ef .ctire.ef-tire-draft {
+  box-shadow: 0 0 0 2.5px #fff, 0 0 0 5px var(--amber), 0 4px 10px rgba(15, 23, 42, 0.35);
+}
+.ef .ctire.ef-tire-conflict,
+.ef .slot.ef-slot-conflict {
+  box-shadow: 0 0 0 2.5px #fff, 0 0 0 5px var(--red);
+  border-color: var(--red);
+}
+.ef .ef-tire-draft-tag {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--amber);
+  color: #1c1300;
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .ef .ef-scroll-table,
+  .ef .ef-scroll-table.is-compact {
+    max-height: none;
+    overflow-y: visible;
+  }
+  .ef .ef-pagination-bar {
+    padding: 11px 14px;
+  }
+  .ef .ef-pagination-controls {
+    width: 100%;
+    justify-content: space-between;
+    margin-left: 0;
+  }
+  .ef .ef-page-numbers,
+  .ef .ef-page-btn-txt {
+    display: none;
+  }
+  .ef .ef-fin-header-bar {
+    padding: 12px 14px;
+  }
+  .ef .ef-fin-workspace-head,
+  .ef .ef-fin-filter-bar,
+  .ef .ef-filter-bar {
+    padding: 11px 14px;
+  }
+  .ef .ef-fin-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ef .ef-fin-tab {
+    justify-content: center;
+    padding: 8px 6px;
+  }
+  .ef .ef-capacity-popover {
+    right: auto;
+    left: 0;
+  }
+  .ef .ef-plate-filter {
+    width: 100%;
+  }
 }

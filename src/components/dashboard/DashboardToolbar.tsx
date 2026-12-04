@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePresence } from '@/components/ui/usePresence';
-import { Btn } from '@/components/ui';
+import { AppSelect, Btn } from '@/components/ui';
 import { PRESET_LIST } from './presets';
 import { formatPeriodLabel } from './useDashboardData';
 import type {
@@ -113,42 +113,39 @@ export const DashboardToolbar: React.FC<DashboardToolbarProps> = ({
       <div className="ef-dashboard-intro">
         <div className="ef-dash-controls">
           <div className="ef-dash-filter-group">
-            <label className="ef-dash-filter-pill" htmlFor="dashboard-periodo">
-              <Calendar size={14} aria-hidden="true" />
-              <span className="sr-only">Período de competência</span>
-              <select
-                id="dashboard-periodo"
-                value={periodo}
-                onChange={(e) => onPeriodoChange(e.target.value)}
-                aria-label="Período de competência"
-              >
-                {periodOptions.map((ym) => (
-                  <option key={ym} value={ym}>
-                    {formatPeriodLabel(ym)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <AppSelect
+              id="dashboard-periodo"
+              variant="pill"
+              icon={Calendar}
+              ariaLabel="Período de competência"
+              value={periodo}
+              onChange={onPeriodoChange}
+              menuMinWidth={200}
+              options={periodOptions.map((ym) => ({
+                value: ym,
+                label: formatPeriodLabel(ym),
+              }))}
+            />
 
-            <label className="ef-dash-filter-pill" htmlFor="dashboard-centro-custo">
-              <Layers size={14} aria-hidden="true" />
-              <span className="sr-only">Centro de Custo</span>
-              <select
-                id="dashboard-centro-custo"
-                value={centroCustoFiltro}
-                onChange={(e) => onCentroCustoChange(e.target.value)}
-                aria-label="Centro de Custo"
-              >
-                <option value="todos">Todos os centros</option>
-                {filterableCentros.map((centro) => (
-                  <option key={centro.id} value={centro.id}>
-                    {centro.nome}
-                    {!centro.ativo ? ' (Inativo)' : ''}
-                  </option>
-                ))}
-                <option value="sem_centro">Sem Centro de Custo</option>
-              </select>
-            </label>
+            <AppSelect
+              id="dashboard-centro-custo"
+              variant="pill"
+              icon={Layers}
+              ariaLabel="Centro de Custo"
+              value={centroCustoFiltro}
+              onChange={onCentroCustoChange}
+              searchable={filterableCentros.length > 6}
+              searchPlaceholder="Buscar centro de custo…"
+              menuMinWidth={220}
+              options={[
+                { value: 'todos', label: 'Todos os centros' },
+                ...filterableCentros.map((centro) => ({
+                  value: centro.id,
+                  label: `${centro.nome}${!centro.ativo ? ' (Inativo)' : ''}`,
+                })),
+                { value: 'sem_centro', label: 'Sem Centro de Custo' },
+              ]}
+            />
           </div>
 
           <div className="ef-dash-actions">

@@ -1,27 +1,35 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { KeyRound, LayoutDashboard, Plus, Search, ShieldCheck, UserCog, Users, UserX } from 'lucide-react';
+import React, { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { KeyRound, LayoutDashboard, Plus, Search, ShieldCheck, UserCog, Users, UserX, X } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { httpClient } from '@/lib/http/client';
 import { friendlyError } from '@/lib/errors';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
-import { Btn, Chip, Empty, Field, FormActions, FormErrorBanner, Modal, PageSkeleton, SectionHead, cx } from '@/components/ui';
+import { AppSelect, Btn, Chip, Empty, Field, FormActions, FormErrorBanner, Modal, PageSkeleton, Pagination, SectionHead, cx } from '@/components/ui';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { useFormValidation } from '@/hooks/useFormValidation';
 import { validateEmail, validatePassword } from '@/lib/validation';
+import { useCachedQuery } from '@/hooks/useCachedQuery';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { CACHE_TTL_MS } from '@/lib/queryCache';
+import { fetchUsuariosPaginado, type UsuarioPaginadoItem } from '@/services/paginatedApi';
 
-type User = {
-  id: string;
-  nome: string;
-  email: string;
-  role: 'ADMIN' | 'OPERADOR' | 'DIRETOR';
-  ativo: boolean;
-  permitirIpExterno: boolean;
-  dashboardAccess?: boolean;
-  canAccessDashboard?: boolean;
-};
+type User = UsuarioPaginadoItem;
+
+const ROLE_FILTER_OPTIONS = [
+  { value: 'todos', label: 'Todos os perfis' },
+  { value: 'ADMIN', label: 'Administrador' },
+  { value: 'DIRETOR', label: 'Diretor' },
+  { value: 'OPERADOR', label: 'Operador' },
+];
+
+const STATUS_FILTER_OPTIONS = [
+  { value: 'todos', label: 'Todas as situações' },
+  { value: 'ativos', label: 'Ativos' },
+  { value: 'inativos', label: 'Inativos' },
+];
 
 const ROLE_NAMES: Record<User['role'], string> = {
   ADMIN: 'Administrador',
@@ -82,13 +90,14 @@ function DashboardAccessSwitch({
 
 export default function UsuariosPage() {
   const { usuario, capabilities, carregando, autenticado } = useAuth();
-  const { showToast } = useEstoquePneus();
-  const [users, setUsers] = useState<User[]>([]);
-  const [loadError, setLoadError] = useState('');
-  const [loadingUsers, setLoadingUsers] = useState(true);
+  const { showToast, invalidateCacheDomains } = useEstoquePneus();
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
-  const [page, setPage] = useState(0);
+  const debouncedQuery = useDebouncedValue(query, 250);
+  const [roleFilter, setRoleFilter] = useState('todos');
+  const [statusFilter, setStatusFilter] = useState('todos');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({
     nome: '',
@@ -136,46 +145,50 @@ export default function UsuariosPage() {
     { fieldOrder: ['newPassword'] }
   );
 
-  const load = useCallback(async () => {
-    if (!isAdmin) {
-      setLoadingUsers(false);
-      return;
-    }
-    setLoadingUsers(true);
-    setLoadError('');
-    try {
-      const response = await httpClient.get<User[]>('/usuarios');
-      setUsers(response.data);
-    } catch (error) {
-      setLoadError(friendlyError(error, 'Não foi possível carregar os usuários.'));
-    } finally {
-      setLoadingUsers(false);
-    }
-  }, [isAdmin]);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    setPage(1);
+  }, [debouncedQuery, roleFilter, statusFilter, pageSize]);
 
-  const visible = useMemo(
-    () =>
-      users.filter((u) =>
-        `${u.nome} ${u.email} ${ROLE_NAMES[u.role]}`
-          .toLocaleLowerCase('pt-BR')
-          .includes(query.toLocaleLowerCase('pt-BR'))
-      ),
-    [users, query]
+  const queryParams = useMemo(
+    () => ({
+      q: debouncedQuery.trim() || undefined,
+      role: roleFilter !== 'todos' ? roleFilter : undefined,
+      ativo: statusFilter === 'ativos' ? true : statusFilter === 'inativos' ? false : undefined,
+      page,
+      pageSize,
+    }),
+    [debouncedQuery, roleFilter, statusFilter, page, pageSize]
   );
-  const items = visible.slice(page * 12, page * 12 + 12);
-  useEffect(() => {
-    setPage(0);
-  }, [query]);
+
+  const usersQuery = useCachedQuery({
+    resource: 'usuarios:paginado',
+    params: queryParams,
+    domains: ['users'],
+    staleTimeMs: CACHE_TTL_MS.operational,
+    enabled: Boolean(autenticado && isAdmin),
+    fetcher: (signal) => fetchUsuariosPaginado(queryParams, signal),
+    errorFallback: 'Não foi possível carregar os usuários.',
+  });
+
+  const items = usersQuery.data?.items ?? [];
+  const summary = usersQuery.data?.summary ?? { totalUsuarios: 0, ativos: 0, totalFiltrado: 0 };
+  const pagination = usersQuery.data?.pagination ?? {
+    page,
+    pageSize,
+    totalItems: 0,
+    totalPages: 1,
+    hasNext: false,
+    hasPrev: false,
+  };
+  const loadingUsers = usersQuery.isLoading && !usersQuery.data;
+  const loadError = usersQuery.error || '';
+  const load = () => void usersQuery.refetch(true);
 
   const update = async (u: User, patch: Partial<User>, onError?: (error: unknown) => void) => {
     setBusy(true);
     try {
       await httpClient.patch(`/usuarios/${u.id}`, patch);
-      await load();
+      invalidateCacheDomains(['users']);
       showToast('Acesso do usuário atualizado.');
       return true;
     } catch (error) {
@@ -213,7 +226,7 @@ export default function UsuariosPage() {
       });
       createValidation.resetValidation();
       setCreateOpen(false);
-      await load();
+      invalidateCacheDomains(['users']);
       showToast('Usuário cadastrado com sucesso.');
     } catch (error) {
       createValidation.applyServerError(error);
@@ -287,16 +300,48 @@ export default function UsuariosPage() {
         </SectionHead>
         <div className="ef-list-toolbar">
           <label className="ef-list-search">
-            <Search size={16} />
+            <Search size={16} aria-hidden="true" />
             <span className="sr-only">Buscar usuário</span>
             <input
+              type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Buscar nome ou e-mail…"
             />
+            {query && (
+              <button type="button" onClick={() => setQuery('')} aria-label="Limpar busca">
+                <X size={14} />
+              </button>
+            )}
           </label>
+          <AppSelect
+            compact
+            ariaLabel="Filtrar por perfil"
+            value={roleFilter}
+            onChange={(val) => setRoleFilter(val)}
+            options={ROLE_FILTER_OPTIONS}
+          />
+          <AppSelect
+            compact
+            ariaLabel="Filtrar por situação"
+            value={statusFilter}
+            onChange={(val) => setStatusFilter(val)}
+            options={STATUS_FILTER_OPTIONS}
+          />
+          {(query.trim() || roleFilter !== 'todos' || statusFilter !== 'todos') && (
+            <Btn
+              sm
+              onClick={() => {
+                setQuery('');
+                setRoleFilter('todos');
+                setStatusFilter('todos');
+              }}
+            >
+              Limpar filtros
+            </Btn>
+          )}
           <span className="ef-list-count">
-            {visible.length} de {users.length} usuários
+            {summary.totalFiltrado} de {summary.totalUsuarios} usuários
           </span>
         </div>
         {loadingUsers ? (
@@ -306,16 +351,16 @@ export default function UsuariosPage() {
             <p>{loadError}</p>
             <Btn onClick={load}>Tentar novamente</Btn>
           </div>
-        ) : visible.length === 0 ? (
+        ) : items.length === 0 ? (
           <Empty
             icon={Users}
             title="Nenhum usuário encontrado"
-            text={query ? 'Altere os termos da busca.' : 'Cadastre o primeiro usuário da equipe.'}
+            text={query || roleFilter !== 'todos' || statusFilter !== 'todos' ? 'Altere os termos ou filtros da busca.' : 'Cadastre o primeiro usuário da equipe.'}
           />
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="tbl ef-table-interactive">
+              <table className="tbl ef-compact ef-table-interactive">
                 <thead>
                   <tr>
                     <th>Usuário</th>
@@ -422,26 +467,20 @@ export default function UsuariosPage() {
                 </tbody>
               </table>
             </div>
-            {visible.length > 12 && (
-              <div className="ef-pagination">
-                <span>
-                  Exibindo {page * 12 + 1}–{Math.min((page + 1) * 12, visible.length)} de{' '}
-                  {visible.length}
-                </span>
-                <div>
-                  <Btn sm disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
-                    Anterior
-                  </Btn>
-                  <Btn
-                    sm
-                    disabled={(page + 1) * 12 >= visible.length}
-                    onClick={() => setPage((p) => p + 1)}
-                  >
-                    Próxima
-                  </Btn>
-                </div>
-              </div>
-            )}
+            <Pagination
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              totalItems={pagination.totalItems}
+              totalPages={pagination.totalPages}
+              onPageChange={setPage}
+              onPageSizeChange={(next) => {
+                setPageSize(next);
+                setPage(1);
+              }}
+              isLoading={usersQuery.isFetching}
+              itemLabel="usuário"
+              itemLabelPlural="usuários"
+            />
           </>
         )}
       </div>

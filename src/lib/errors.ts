@@ -446,6 +446,7 @@ export class FrotaWiseApiError extends Error {
   public readonly retryAfter?: number;
   public readonly fieldErrors?: Record<string, string[]>;
   public readonly formErrors?: string[];
+  public readonly details?: Record<string, unknown>;
 
   constructor(params: {
     kind: AppErrorKind;
@@ -457,6 +458,7 @@ export class FrotaWiseApiError extends Error {
     retryAfter?: number;
     fieldErrors?: Record<string, string[]>;
     formErrors?: string[];
+    details?: Record<string, unknown>;
   }) {
     super(params.detail || params.title);
     this.name = 'FrotaWiseApiError';
@@ -468,6 +470,7 @@ export class FrotaWiseApiError extends Error {
     this.retryAfter = params.retryAfter;
     this.fieldErrors = params.fieldErrors;
     this.formErrors = params.formErrors;
+    this.details = params.details;
   }
 }
 
@@ -526,13 +529,25 @@ export function normalizeApiError(error: unknown): FrotaWiseApiError {
 
   const parsed = parseValidationPayload(data);
   const hasFieldErrors = Object.keys(parsed.fieldErrors).length > 0;
-  const rawDetailStr = typeof data?.detail === 'string' ? data.detail : '';
+  const rawDetailObj =
+    data?.detail && typeof data.detail === 'object' && !Array.isArray(data.detail)
+      ? (data.detail as Record<string, unknown>)
+      : undefined;
+  const structuredDetails =
+    rawDetailObj ?? (data && typeof data === 'object' ? (data as unknown as Record<string, unknown>) : undefined);
+  const rawDetailStr =
+    typeof data?.detail === 'string'
+      ? data.detail
+      : typeof rawDetailObj?.message === 'string'
+        ? rawDetailObj.message
+        : '';
+  const detailCode = typeof rawDetailObj?.code === 'string' ? rawDetailObj.code : undefined;
 
   if (status === 409) {
     return new FrotaWiseApiError({
       kind: 'CONFLICT',
       status: 409,
-      code: data?.code ?? 'CONFLICT_OPERATION',
+      code: detailCode ?? data?.code ?? 'CONFLICT_OPERATION',
       title: data?.title ?? 'Conflito de operação',
       detail:
         parsed.summary ||
@@ -541,6 +556,7 @@ export function normalizeApiError(error: unknown): FrotaWiseApiError {
       requestId: data?.requestId,
       fieldErrors: hasFieldErrors ? parsed.fieldErrors : undefined,
       formErrors: parsed.formErrors.length ? parsed.formErrors : undefined,
+      details: structuredDetails,
     });
   }
 
@@ -548,7 +564,7 @@ export function normalizeApiError(error: unknown): FrotaWiseApiError {
     return new FrotaWiseApiError({
       kind: 'VALIDATION',
       status: 422,
-      code: data?.code ?? 'VALIDATION_ERROR',
+      code: detailCode ?? data?.code ?? 'VALIDATION_ERROR',
       title: data?.title ?? 'Dados inválidos',
       detail:
         parsed.summary ||
@@ -558,13 +574,14 @@ export function normalizeApiError(error: unknown): FrotaWiseApiError {
       retryAfter,
       fieldErrors: hasFieldErrors ? parsed.fieldErrors : undefined,
       formErrors: parsed.formErrors.length ? parsed.formErrors : undefined,
+      details: structuredDetails,
     });
   }
 
   return new FrotaWiseApiError({
     kind,
     status,
-    code: data?.code ?? 'HTTP_' + String(status),
+    code: detailCode ?? data?.code ?? 'HTTP_' + String(status),
     title: data?.title ?? 'Erro ao processar operação',
     detail:
       parsed.summary ||
@@ -574,6 +591,7 @@ export function normalizeApiError(error: unknown): FrotaWiseApiError {
     retryAfter,
     fieldErrors: hasFieldErrors ? parsed.fieldErrors : undefined,
     formErrors: parsed.formErrors.length ? parsed.formErrors : undefined,
+    details: rawDetailObj,
   });
 }
 

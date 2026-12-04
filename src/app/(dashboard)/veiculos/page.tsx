@@ -1,12 +1,23 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Truck, Disc, ChevronRight, Search } from 'lucide-react';
+import { Truck, Disc, ChevronRight, Search, Info, X, RefreshCw, AlertTriangle } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { useAuth } from '@/hooks/useAuth';
 import { formatCurrency, formatNumber } from '@/services/api';
-import { Btn, Chip, Empty, Field, FormErrorBanner, Modal, Plate, SectionHead } from '@/components/ui';
+import {
+  AppSelect,
+  Btn,
+  Chip,
+  Empty,
+  Field,
+  FormErrorBanner,
+  Modal,
+  Pagination,
+  Plate,
+  SectionHead,
+} from '@/components/ui';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { useFormValidation } from '@/hooks/useFormValidation';
@@ -18,6 +29,16 @@ import {
   validateRequiredText,
   validateUf,
 } from '@/lib/validation';
+import { useCachedQuery } from '@/hooks/useCachedQuery';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { CACHE_TTL_MS } from '@/lib/queryCache';
+import { fetchVeiculosPaginado, type VeiculoPaginadoItem } from '@/services/paginatedApi';
+
+const STATUS_OPTIONS = [
+  { value: 'todos', label: 'Todas as situações' },
+  { value: 'Operando', label: 'Operando' },
+  { value: 'Manutenção', label: 'Em manutenção' },
+];
 
 export default function VeiculosPage() {
   const router = useRouter();
@@ -30,14 +51,127 @@ export default function VeiculosPage() {
     fines,
     setSelectedChassisVehicleId,
     setDetailVehicleId,
-    liveMode, runLiveMutation, pendingMutationCount,
+    liveMode,
+    runLiveMutation,
+    pendingMutationCount,
   } = useEstoquePneus();
 
-  const companyVehicleCount = liveMode && usuario?.veiculosEmpresa != null ? Math.max(usuario.veiculosEmpresa, vehicles.length) : vehicles.length;
-  const companyVehicleLimit = liveMode ? (usuario?.limiteVeiculosEmpresa ?? null) : null;
-  const companyLimitReached = companyVehicleLimit !== null && companyVehicleCount >= companyVehicleLimit;
   const canEdit = !liveMode || capabilities.canManageVehicles;
   const canDelete = !liveMode || capabilities.canManageVehicles;
+
+  const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query, 250);
+  const [statusFilter, setStatusFilter] = useState('todos');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [capacityPopoverOpen, setCapacityPopoverOpen] = useState(false);
+  const capacityRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedQuery, statusFilter, pageSize]);
+
+  // Fechar popover de capacidade ao clicar fora ou pressionar Escape
+  useEffect(() => {
+    if (!capacityPopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (capacityRef.current && !capacityRef.current.contains(e.target as Node)) {
+        setCapacityPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCapacityPopoverOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [capacityPopoverOpen]);
+
+  const queryParams = useMemo(
+    () => ({
+      q: debouncedQuery.trim() || undefined,
+      status: statusFilter !== 'todos' ? statusFilter : undefined,
+      page,
+      pageSize,
+    }),
+    [debouncedQuery, statusFilter, page, pageSize]
+  );
+
+  const vehiclesQuery = useCachedQuery({
+    resource: 'veiculos:paginado',
+    params: queryParams,
+    domains: ['vehicles', 'tires', 'maintenances', 'fines'],
+    staleTimeMs: CACHE_TTL_MS.operational,
+    enabled: liveMode,
+    fetcher: (signal) => fetchVeiculosPaginado(queryParams, signal),
+    errorFallback: 'Não foi possível carregar os veículos.',
+  });
+
+  const demoComputed = useMemo(() => {
+    if (liveMode) return null;
+    const needle = debouncedQuery.trim().toLocaleLowerCase('pt-BR');
+    const filtered = vehicles
+      .filter((v) => {
+        const matches = !needle || `${v.placa} ${v.modelo} ${v.categoria}`.toLocaleLowerCase('pt-BR').includes(needle);
+        return matches && (statusFilter === 'todos' || v.status === statusFilter);
+      })
+      .sort((a, b) => a.placa.localeCompare(b.placa));
+    const totalItems = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const items: VeiculoPaginadoItem[] = filtered
+      .slice((safePage - 1) * pageSize, safePage * pageSize)
+      .map((v) => ({
+        ...v,
+        pneusMontados: tires.filter((t) => t.veiculoAtualId === v.id).length,
+        despesasTotal:
+          maintenances.filter((m) => m.veiculoId === v.id).reduce((s, m) => s + Number(m.valor || 0), 0) +
+          fines.filter((f) => f.veiculoId === v.id).reduce((s, f) => s + Number(f.valor || 0), 0),
+      }));
+    return {
+      items,
+      pagination: {
+        page: safePage,
+        pageSize,
+        totalItems,
+        totalPages,
+        hasNext: safePage < totalPages,
+        hasPrev: safePage > 1,
+      },
+      summary: {
+        totalVeiculos: vehicles.length,
+        operando: vehicles.filter((v) => v.status === 'Operando').length,
+        manutencao: vehicles.filter((v) => v.status !== 'Operando').length,
+        limiteVeiculosEmpresa: null as number | null,
+        totalFiltrado: totalItems,
+      },
+    };
+  }, [liveMode, vehicles, tires, maintenances, fines, debouncedQuery, statusFilter, page, pageSize]);
+
+  const activeData = liveMode ? vehiclesQuery.data : demoComputed;
+  const visible = activeData?.items ?? [];
+  const pagination = activeData?.pagination ?? {
+    page,
+    pageSize,
+    totalItems: 0,
+    totalPages: 1,
+    hasNext: false,
+    hasPrev: false,
+  };
+  const totalCompanyVehicles =
+    liveMode && activeData?.summary
+      ? activeData.summary.totalVeiculos
+      : liveMode && usuario?.veiculosEmpresa != null
+        ? Math.max(usuario.veiculosEmpresa, vehicles.length)
+        : vehicles.length;
+  const companyVehicleLimit = liveMode
+    ? (activeData?.summary.limiteVeiculosEmpresa ?? usuario?.limiteVeiculosEmpresa ?? null)
+    : null;
+  const companyLimitReached = companyVehicleLimit !== null && totalCompanyVehicles >= companyVehicleLimit;
+
   type VehicleEditDraft = {
     id: string;
     placa: string;
@@ -52,7 +186,7 @@ export default function VeiculosPage() {
     originalCentroCustoId: string;
   };
   const [editing, setEditing] = useState<VehicleEditDraft | null>(null);
-  const [deleting, setDeleting] = useState<(typeof vehicles)[number] | null>(null);
+  const [deleting, setDeleting] = useState<VeiculoPaginadoItem | null>(null);
 
   const editValidation = useFormValidation<VehicleEditDraft>(
     (draft) => {
@@ -86,7 +220,7 @@ export default function VeiculosPage() {
     }
   );
 
-  const openEditVehicle = (v: (typeof vehicles)[number]) => {
+  const openEditVehicle = (v: VeiculoPaginadoItem) => {
     editValidation.resetValidation();
     setEditing({
       id: v.id,
@@ -112,16 +246,7 @@ export default function VeiculosPage() {
     setEditing(next);
     editValidation.handleFieldChange(String(field), next);
   };
-  const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('todos');
-  const [page, setPage] = useState(0);
-  const filtered = useMemo(() => vehicles.filter(v => {
-    const matches = `${v.placa} ${v.modelo} ${v.categoria}`.toLocaleLowerCase('pt-BR').includes(query.toLocaleLowerCase('pt-BR'));
-    return matches && (statusFilter === 'todos' || v.status === statusFilter);
-  }).sort((a,b) => a.placa.localeCompare(b.placa)), [vehicles, query, statusFilter]);
-  const currentPage = Math.min(page, Math.max(0, Math.ceil(filtered.length / 12) - 1));
-  const visible = filtered.slice(currentPage * 12, currentPage * 12 + 12);
-  const resetPage = () => setPage(0);
+
   const saveVehicle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
@@ -139,7 +264,6 @@ export default function VeiculosPage() {
         renavam: editing.renavam.trim() ? editing.renavam.trim() : null,
         chassi: editing.chassi.trim() ? editing.chassi.trim() : null,
         centroCustoId: editing.centroCustoId || null,
-        // O hodômetro não é alterado em uma edição administrativa simples.
       },
       'Veículo atualizado.',
       false,
@@ -152,6 +276,9 @@ export default function VeiculosPage() {
     );
     if (ok) closeEditVehicle();
   };
+
+  const hasFilters = Boolean(query.trim() || statusFilter !== 'todos');
+
   return (
     <div className="space-y-4">
       {liveMode && editing && (
@@ -268,116 +395,264 @@ export default function VeiculosPage() {
           </form>
         </Modal>
       )}
+
       <div className="card overflow-hidden">
-      <SectionHead title="Frota de veículos" sub="Consulte um veículo pela placa para acessar sua ficha operacional.">
-        <div className="flex flex-wrap items-center gap-2">
-          {companyVehicleLimit !== null && (
-            <Chip tone={companyLimitReached ? 'red' : 'teal'}>
-              Capacidade da empresa: {companyVehicleCount}/{companyVehicleLimit}
-            </Chip>
-          )}
-          <Chip tone="gray">{vehicles.length} equipamentos</Chip>
-        </div>
-      </SectionHead>
-      {companyLimitReached && (
-        <div
-          role="status"
-          className="mx-5 mt-3 mb-1 px-4 py-3 rounded-xl ef-t13"
-          style={{ background: 'var(--red-soft)', color: 'var(--red-ink)' }}
+        <SectionHead
+          title="Frota de veículos"
+          sub="Consulte um veículo pela placa para acessar sua ficha operacional."
         >
-          <strong>Capacidade de veículos da empresa atingida ({companyVehicleCount}/{companyVehicleLimit}).</strong>{' '}
-          Todos os veículos já cadastrados seguem normalmente disponíveis para operação. Para cadastrar novos equipamentos, entre em contato com a equipe FrotaWise para ampliar a capacidade do contrato.
+          <div className="flex flex-wrap items-center gap-2">
+            {companyVehicleLimit !== null ? (
+              <div ref={capacityRef} className="ef-capacity-wrap">
+                <button
+                  type="button"
+                  className={`ef-capacity-pill ${companyLimitReached ? 'is-limit' : ''}`}
+                  aria-expanded={capacityPopoverOpen}
+                  aria-haspopup="dialog"
+                  title={
+                    companyLimitReached
+                      ? `Você atingiu o limite de ${companyVehicleLimit} veículos contratados. Clique para detalhes.`
+                      : `Capacidade contratada: ${totalCompanyVehicles} de ${companyVehicleLimit} veículos.`
+                  }
+                  onClick={() => setCapacityPopoverOpen((open) => !open)}
+                >
+                  <Info size={13} aria-hidden="true" />
+                  <span>
+                    Capacidade: <b className="mono">{totalCompanyVehicles}/{companyVehicleLimit}</b> veículos
+                  </span>
+                </button>
+                {capacityPopoverOpen && (
+                  <div className="ef-capacity-popover" role="dialog" aria-label="Detalhes da capacidade comercial">
+                    <b>
+                      {companyLimitReached
+                        ? `Limite contratado atingido (${totalCompanyVehicles}/${companyVehicleLimit})`
+                        : `Capacidade contratada (${totalCompanyVehicles}/${companyVehicleLimit})`}
+                    </b>
+                    <p>
+                      {companyLimitReached
+                        ? `Você atingiu o limite de ${companyVehicleLimit} veículos contratados. Todos os veículos já cadastrados seguem operando normalmente. Para cadastrar mais equipamentos, entre em contato com a equipe FrotaWise.`
+                        : `Sua empresa possui ${companyVehicleLimit - totalCompanyVehicles} vaga(s) disponível(is) para cadastro de novos equipamentos neste plano.`}
+                    </p>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <Chip tone="gray">{formatNumber(totalCompanyVehicles)} equipamentos</Chip>
+            )}
+          </div>
+        </SectionHead>
+
+        <div className="ef-list-toolbar">
+          <label className="ef-list-search">
+            <Search size={16} aria-hidden="true" />
+            <span className="sr-only">Buscar veículos</span>
+            <input
+              type="search"
+              placeholder="Placa, modelo ou categoria…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button type="button" onClick={() => setQuery('')} aria-label="Limpar busca">
+                <X size={14} />
+              </button>
+            )}
+          </label>
+          <AppSelect
+            compact
+            ariaLabel="Filtrar por situação"
+            value={statusFilter}
+            onChange={(val) => setStatusFilter(val)}
+            options={STATUS_OPTIONS}
+          />
+          {hasFilters && (
+            <Btn
+              sm
+              onClick={() => {
+                setQuery('');
+                setStatusFilter('todos');
+              }}
+            >
+              Limpar filtros
+            </Btn>
+          )}
+          <span className="ef-list-count">
+            {formatNumber(pagination.totalItems)} de {formatNumber(totalCompanyVehicles)}
+          </span>
         </div>
-      )}
-      <div className="ef-list-toolbar">
-        <label className="ef-list-search"><Search size={16}/><span className="sr-only">Buscar veículos</span><input placeholder="Placa, modelo ou categoria…" value={query} onChange={e => { setQuery(e.target.value); resetPage(); }}/></label>
-        <select aria-label="Filtrar por situação" className="inp ef-list-select" value={statusFilter} onChange={e => { setStatusFilter(e.target.value); resetPage(); }}><option value="todos">Todas as situações</option><option value="Operando">Operando</option><option value="Manutenção">Em manutenção</option></select>
-        <span className="ef-list-count">{filtered.length} de {vehicles.length}</span>
-      </div>
-      {vehicles.length === 0 ? (
-        <Empty
-          icon={Truck}
-          title="Nenhum veículo cadastrado"
-          text="Cadastre o primeiro veículo para montar pneus no chassi."
-        />
-      ) : filtered.length === 0 ? <Empty icon={Search} title="Nenhum veículo encontrado" text="Experimente outro termo ou remova o filtro de situação." /> : (
-        <>
-        <div className="overflow-x-auto ef-desktop-vehicles">
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>Placa</th>
-                <th>Categoria</th>
-                <th>Modelo</th>
-                <th className="ef-tc">Eixos</th>
-                <th className="ef-tc">Pneus montados</th>
-                <th className="ef-tr">Hodômetro</th>
-                <th className="ef-tr">Despesas</th>
-                <th className="ef-tr">Ações</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visible.map((v) => {
-                const mounted = tires.filter((t) => t.veiculoAtualId === v.id).length;
-                const cost =
-                  maintenances
-                    .filter((m) => m.veiculoId === v.id)
-                    .reduce((s, m) => s + Number(m.valor || 0), 0) +
-                  fines
-                    .filter((f) => f.veiculoId === v.id)
-                    .reduce((s, f) => s + Number(f.valor || 0), 0);
-                return (
-                  <tr key={v.id}>
-                    <td>
-                      <button type="button" className="ef-plate-link" onClick={() => setDetailVehicleId(v.id)} title={`Abrir ficha de ${v.placa}`}><Plate v={v}/></button>
-                    </td>
-                    <td className="font-medium">{v.categoria}</td>
-                    <td style={{ color: 'var(--ink2)' }}>{v.modelo}</td>
-                    <td className="mono text-center font-semibold">{v.eixos}</td>
-                    <td className="text-center">
-                      <Chip tone="teal">
-                        <Disc size={13} />
-                        {mounted} pneus
-                      </Chip>
-                    </td>
-                    <td className="mono text-right">{formatNumber(v.kmAtual)} km</td>
-                    <td className="mono text-right font-bold">{formatCurrency(cost)}</td>
-                    <td className="text-right whitespace-nowrap">
-                      <div className="ef-table-actions">
-                      <Btn
-                        sm
-                        v="soft"
-                        onClick={() => {
-                          setSelectedChassisVehicleId(v.id);
-                          router.push('/pneus');
-                        }}
-                      >
-                        Ver no chassi <ChevronRight size={14} />
-                      </Btn>
-                      <RowActionsMenu
-                        label={`Mais ações do veículo ${v.placa}`}
-                        actions={[
-                          { label: 'Abrir detalhes', onClick: () => setDetailVehicleId(v.id) },
-                          ...(canEdit ? [{ label: 'Editar veículo', onClick: () => openEditVehicle(v) }] : []),
-                          ...(canDelete ? [{ label: 'Excluir veículo', onClick: () => setDeleting(v), danger: true }] : []),
-                        ] satisfies RowAction[]}
-                      />
-                      </div>
-                    </td>
+
+        {liveMode && vehiclesQuery.error ? (
+          <div className="p-6 flex items-center justify-between gap-3 flex-wrap" role="alert">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle size={17} style={{ color: 'var(--red)' }} />
+              <span className="ef-t13">{vehiclesQuery.error}</span>
+            </div>
+            <Btn sm icon={RefreshCw} onClick={() => void vehiclesQuery.refetch(true)}>
+              Tentar novamente
+            </Btn>
+          </div>
+        ) : liveMode && vehiclesQuery.isLoading && !activeData ? (
+          <div className="p-8 text-center ef-t13" style={{ color: 'var(--mute)' }}>
+            Carregando frota de veículos…
+          </div>
+        ) : totalCompanyVehicles === 0 ? (
+          <Empty
+            icon={Truck}
+            title="Nenhum veículo cadastrado"
+            text="Cadastre o primeiro veículo para montar pneus no chassi."
+          />
+        ) : visible.length === 0 ? (
+          <Empty
+            icon={Search}
+            title="Nenhum veículo encontrado"
+            text="Experimente outro termo ou remova o filtro de situação."
+          />
+        ) : (
+          <>
+            <div className="overflow-x-auto ef-desktop-vehicles">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>Placa</th>
+                    <th>Categoria</th>
+                    <th>Modelo</th>
+                    <th className="ef-tc">Eixos</th>
+                    <th className="ef-tc">Pneus montados</th>
+                    <th className="ef-tr">Hodômetro</th>
+                    <th className="ef-tr">Despesas</th>
+                    <th className="ef-tr">Ações</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        <div className="ef-mobile-vehicle-list">{visible.map(v => {
-          const mounted = tires.filter(t => t.veiculoAtualId === v.id).length;
-          return <article key={v.id} className="ef-mobile-vehicle-card"><div className="ef-mobile-vehicle-head"><button type="button" className="ef-plate-link" onClick={() => setDetailVehicleId(v.id)}><Plate v={v}/></button><Chip tone={v.status === 'Operando' ? 'teal' : 'amber'}>{v.status}</Chip></div><h3>{v.modelo}</h3><p>{v.categoria}</p><div className="ef-mobile-vehicle-facts"><span><small>Hodômetro</small><b>{formatNumber(v.kmAtual)} km</b></span><span><small>Pneus montados</small><b>{mounted} pneus</b></span><span><small>Eixos</small><b>{v.eixos}</b></span></div><div className="ef-mobile-vehicle-actions"><Btn sm onClick={() => setDetailVehicleId(v.id)}>Abrir ficha</Btn><Btn sm v="primary" onClick={() => { setSelectedChassisVehicleId(v.id); router.push('/pneus'); }}>Ver chassi</Btn>{canEdit && <Btn sm onClick={() => openEditVehicle(v)}>Editar</Btn>}{canDelete && <Btn sm onClick={() => setDeleting(v)}>Excluir</Btn>}</div></article>;
-        })}</div>
-        </>
-      )}
-      {filtered.length > 12 && <div className="ef-pagination"><span>Exibindo {currentPage * 12 + 1}–{Math.min((currentPage + 1) * 12, filtered.length)} de {filtered.length}</span><div><Btn sm disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Anterior</Btn><Btn sm disabled={(currentPage+1)*12 >= filtered.length} onClick={() => setPage(currentPage + 1)}>Próxima</Btn></div></div>}
+                </thead>
+                <tbody>
+                  {visible.map((v) => (
+                    <tr key={v.id}>
+                      <td className="ef-cell-plate">
+                        <button
+                          type="button"
+                          className="ef-plate-link"
+                          onClick={() => setDetailVehicleId(v.id)}
+                          title={`Abrir ficha de ${v.placa}`}
+                        >
+                          <Plate v={v} />
+                        </button>
+                      </td>
+                      <td className="font-medium whitespace-nowrap">{v.categoria}</td>
+                      <td style={{ color: 'var(--ink2)' }}>
+                        <span className="ef-cell-truncate" title={v.modelo}>
+                          {v.modelo}
+                        </span>
+                      </td>
+                      <td className="mono text-center font-semibold">{v.eixos}</td>
+                      <td className="text-center whitespace-nowrap">
+                        <Chip tone="teal">
+                          <Disc size={13} />
+                          {v.pneusMontados} pneus
+                        </Chip>
+                      </td>
+                      <td className="mono text-right whitespace-nowrap">{formatNumber(v.kmAtual)} km</td>
+                      <td className="mono text-right font-bold whitespace-nowrap">{formatCurrency(v.despesasTotal)}</td>
+                      <td className="text-right whitespace-nowrap">
+                        <div className="ef-table-actions">
+                          <Btn
+                            sm
+                            v="soft"
+                            onClick={() => {
+                              setSelectedChassisVehicleId(v.id);
+                              router.push('/pneus');
+                            }}
+                          >
+                            Ver no chassi <ChevronRight size={14} />
+                          </Btn>
+                          <RowActionsMenu
+                            label={`Mais ações do veículo ${v.placa}`}
+                            actions={
+                              [
+                                { label: 'Abrir detalhes', onClick: () => setDetailVehicleId(v.id) },
+                                ...(canEdit ? [{ label: 'Editar veículo', onClick: () => openEditVehicle(v) }] : []),
+                                ...(canDelete ? [{ label: 'Excluir veículo', onClick: () => setDeleting(v), danger: true }] : []),
+                              ] satisfies RowAction[]
+                            }
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="ef-mobile-vehicle-list">
+              {visible.map((v) => (
+                <article key={v.id} className="ef-mobile-vehicle-card">
+                  <div className="ef-mobile-vehicle-head">
+                    <button type="button" className="ef-plate-link" onClick={() => setDetailVehicleId(v.id)}>
+                      <Plate v={v} />
+                    </button>
+                    <Chip tone={v.status === 'Operando' ? 'teal' : 'amber'}>{v.status}</Chip>
+                  </div>
+                  <h3>{v.modelo}</h3>
+                  <p>{v.categoria}</p>
+                  <div className="ef-mobile-vehicle-facts">
+                    <span>
+                      <small>Hodômetro</small>
+                      <b>{formatNumber(v.kmAtual)} km</b>
+                    </span>
+                    <span>
+                      <small>Pneus montados</small>
+                      <b>{v.pneusMontados} pneus</b>
+                    </span>
+                    <span>
+                      <small>Eixos</small>
+                      <b>{v.eixos}</b>
+                    </span>
+                  </div>
+                  <div className="ef-mobile-vehicle-actions">
+                    <Btn sm onClick={() => setDetailVehicleId(v.id)}>
+                      Abrir ficha
+                    </Btn>
+                    <Btn
+                      sm
+                      v="primary"
+                      onClick={() => {
+                        setSelectedChassisVehicleId(v.id);
+                        router.push('/pneus');
+                      }}
+                    >
+                      Ver chassi
+                    </Btn>
+                    {canEdit && (
+                      <Btn sm onClick={() => openEditVehicle(v)}>
+                        Editar
+                      </Btn>
+                    )}
+                    {canDelete && (
+                      <Btn sm onClick={() => setDeleting(v)}>
+                        Excluir
+                      </Btn>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </>
+        )}
+
+        <Pagination
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          totalItems={pagination.totalItems}
+          totalPages={pagination.totalPages}
+          onPageChange={setPage}
+          onPageSizeChange={(next) => {
+            setPageSize(next);
+            setPage(1);
+          }}
+          isLoading={liveMode && vehiclesQuery.isFetching}
+          itemLabel="veículo"
+          itemLabelPlural="veículos"
+        />
       </div>
+
       {deleting && (
         <ConfirmDialog
           title={`Excluir veículo ${deleting.placa}?`}

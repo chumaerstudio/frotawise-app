@@ -9,6 +9,8 @@ import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { formatNumber } from '@/services/api';
 import { getTireRecapStyle } from '@/services/pneusService';
 import { Pneu } from '@/types/frotawise';
+export { AppSelect, type AppSelectProps, type SelectOption } from './Select';
+export { Pagination, type PaginationProps } from './Pagination';
 
 export const cx = (...a: (string | boolean | undefined | null)[]) => a.filter(Boolean).join(' ');
 
@@ -61,12 +63,20 @@ export const Chip: React.FC<{
   children: React.ReactNode;
 }> = ({ tone = 'gray', children }) => <span className={cx('chip', `c-${tone}`)}>{children}</span>;
 
-export const Plate: React.FC<{ v: { placa: string; uf?: string } }> = ({ v }) => (
-  <span className="plate">
-    {v.placa}
-    <i>{v.uf || 'BR'}</i>
-  </span>
-);
+export const Plate: React.FC<{ v?: { placa: string; uf?: string }; code?: string; uf?: string }> = ({
+  v,
+  code,
+  uf,
+}) => {
+  const placa = v?.placa ?? code ?? '';
+  const state = v?.uf ?? uf ?? 'BR';
+  return (
+    <span className="plate" title={`${placa}${state ? ` / ${state}` : ''}`}>
+      <span className="plate-code">{placa}</span>
+      <i>{state || 'BR'}</i>
+    </span>
+  );
+};
 
 const FORM_CONTROL_TAGS = new Set(['input', 'select', 'textarea']);
 
@@ -365,7 +375,22 @@ export const TireChip: React.FC<{
   draggedTireId?: string | null;
   /** 'chassis' = pneu desenhado sobre a imagem do chassi (cor do status + banda). */
   variant?: 'chip' | 'chassis';
-}> = ({ t, selected, onSelect, onDragStartTire, onDragEndTire, onDropTire, draggedTireId, variant = 'chip' }) => {
+  isDraft?: boolean;
+  hasConflict?: boolean;
+  conflictMessage?: string;
+}> = ({
+  t,
+  selected,
+  onSelect,
+  onDragStartTire,
+  onDragEndTire,
+  onDropTire,
+  draggedTireId,
+  variant = 'chip',
+  isDraft = false,
+  hasConflict = false,
+  conflictMessage,
+}) => {
   const st = getTireRecapStyle(t.recapagens);
   const chassis = variant === 'chassis';
   return (
@@ -374,7 +399,13 @@ export const TireChip: React.FC<{
       aria-pressed={selected}
       tabIndex={0}
       draggable
-      className={cx('tire', chassis && 'ctire', selected && 'tire-sel')}
+      className={cx(
+        'tire',
+        chassis && 'ctire',
+        selected && 'tire-sel',
+        chassis && isDraft && !hasConflict && 'ef-tire-draft',
+        chassis && hasConflict && 'ef-tire-conflict'
+      )}
       style={{ backgroundColor: st.c }}
       onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', t.id); onDragStartTire(t.id); }}
       onDragEnd={onDragEndTire}
@@ -382,8 +413,20 @@ export const TireChip: React.FC<{
       onDrop={onDropTire ? (event) => { event.preventDefault(); event.stopPropagation(); const sourceId = event.dataTransfer.getData('text/plain') || draggedTireId; if (sourceId && sourceId !== t.id) onDropTire(sourceId, t.id); } : undefined}
       onClick={() => onSelect(t.id)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(t.id); } }}
-      title={`Fogo #${t.fogo} | ${t.marca} | ${st.label} | KM: ${formatNumber(t.kmTotal)}`}
+      title={
+        conflictMessage
+          ? `Conflito: ${conflictMessage} | Fogo #${t.fogo}`
+          : `Fogo #${t.fogo} | ${t.marca} | ${st.label} | KM: ${formatNumber(t.kmTotal)}${isDraft ? ' (pendente de salvar)' : ''}`
+      }
     >
+      {chassis && (hasConflict || isDraft) && (
+        <span
+          className="ef-tire-draft-tag"
+          style={hasConflict ? { background: 'var(--red)', color: '#fff' } : undefined}
+        >
+          {hasConflict ? 'Conflito' : 'Novo'}
+        </span>
+      )}
       {chassis ? (
         <span className="tlbl mono">
           <b>{t.fogo}</b>
@@ -423,7 +466,7 @@ export const InputField: React.FC<{
 }> = ({ label, type = 'text', required, step, value, onChange }) => (
   <Field label={label}>
     <input
-      className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+      className="inp"
       type={type}
       required={required}
       step={step}
@@ -459,19 +502,15 @@ export const PlateFilter: React.FC<{
   onChange: (v: string) => void;
   plates: string[];
 }> = ({ id, value, onChange, plates }) => (
-  <div className="relative" style={{ minWidth: 220 }}>
-    <Search
-      size={15}
-      className="absolute"
-      style={{ left: 11, top: '50%', transform: 'translateY(-50%)', color: 'var(--mute)', pointerEvents: 'none' }}
-    />
+  <label className="ef-list-search ef-plate-filter">
+    <Search size={15} aria-hidden="true" />
+    <span className="sr-only">Filtrar por placa</span>
     <input
       type="search"
       list={`${id}-list`}
       aria-label="Filtrar por placa"
-      placeholder="Filtrar por placa"
-      className="inp mono"
-      style={{ paddingLeft: 34 }}
+      placeholder="Filtrar por placa…"
+      className="mono"
       value={value}
       onChange={(e) => onChange(e.target.value)}
     />
@@ -480,5 +519,5 @@ export const PlateFilter: React.FC<{
         <option key={p} value={p} />
       ))}
     </datalist>
-  </div>
+  </label>
 );

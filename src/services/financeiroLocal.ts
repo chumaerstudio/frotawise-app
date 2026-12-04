@@ -97,7 +97,15 @@ export function buildPayables(args: {
   const { fuelings, maintenances, fines, tires, vehicles, pagamentos, contas } = args;
   const custosFixos = args.custosFixos ?? [];
   const hojeIso = args.hoje ?? localToday();
-  const placa = (id: string) => vehicles.find((v) => v.id === id)?.placa || '';
+  const plateMap = new Map<string, string>();
+  for (const v of vehicles) {
+    plateMap.set(v.id, v.placa || '');
+  }
+  const placa = (id: string) => plateMap.get(id) || '';
+  const planMap = new Map<string, PagamentoPlano>();
+  for (const p of pagamentos) {
+    planMap.set(`${p.origem}::${p.origemId}`, p);
+  }
   const base: Array<{
     origem: PagamentoPlano['origem'];
     origemId: string;
@@ -163,7 +171,7 @@ export function buildPayables(args: {
 
   const out: ItemFinanceiro[] = [];
   base.filter((item) => item.total > 0).forEach((item) => {
-    const plan = pagamentos.find((p) => p.origem === item.origem && p.origemId === item.origemId);
+    const plan = planMap.get(`${item.origem}::${item.origemId}`);
     const parcelado = plan?.forma === 'parcelado';
     const count = parcelado ? Math.max(2, Math.min(48, Number(plan?.parcelas) || 2)) : 1;
     const firstDue = plan?.vencimento || item.data;

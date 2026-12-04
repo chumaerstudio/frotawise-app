@@ -52,6 +52,16 @@ import { httpClient } from '@/lib/http/client';
 import { readAllPages, mapAccounts, mapCosts, mapPlans, mapTrips } from '@/services/operacional39Service';
 import { getClientEnv } from '@/config/env';
 import { FrotaWiseApiError, friendlyError, normalizeApiError } from '@/lib/errors';
+import {
+  ALL_CACHE_DOMAINS,
+  CACHE_TTL_MS,
+  domainsForMutation,
+  queryCache,
+  StaleSessionError,
+  type CacheDomain,
+} from '@/lib/queryCache';
+import { fetchBootstrapShell } from '@/services/paginatedApi';
+import { useAuth } from '@/hooks/useAuth';
 
 export type ToastTone = 'success' | 'error' | 'warning' | 'info';
 
@@ -193,9 +203,13 @@ interface FrotaWiseContextValue {
   liveMode: boolean;
   isLoadingLiveData: boolean;
   hasLoadedLiveData: boolean;
+  hasLoadedFullData: boolean;
   pendingMutationCount: number;
   liveError: string | null;
   refreshLiveData: () => Promise<void>;
+  refreshShellData: (force?: boolean) => Promise<void>;
+  ensureFullDataLoaded: (force?: boolean) => Promise<void>;
+  invalidateCacheDomains: (domains: readonly CacheDomain[]) => void;
   runLiveMutation: (method: 'post'|'put'|'patch'|'delete', path: string, payload?: unknown, success?: string, idempotent?: boolean, retryKey?: string, options?: LiveMutationOptions) => Promise<boolean>;
   runLiveRequest: <T = unknown>(method: 'post'|'put'|'patch'|'delete', path: string, payload?: unknown, success?: string, idempotent?: boolean, retryKey?: string, options?: LiveMutationOptions) => Promise<T | null>;
 }
@@ -241,13 +255,19 @@ function useLocalState<T>(
 
 export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
   const liveMode = getClientEnv().appMode === 'API';
+  const { autenticado: isAuthenticated, usuario: authUser } = useAuth();
+  const authScopeKey = authUser ? `${authUser.tenantId}:${authUser.id}` : '';
   const [isLoadingLiveData, setIsLoadingLiveData] = useState(liveMode);
   const [hasLoadedLiveData, setHasLoadedLiveData] = useState(!liveMode);
+  const [hasLoadedFullData, setHasLoadedFullData] = useState(!liveMode);
   const [pendingMutationCount, setPendingMutationCount] = useState(0);
   const [liveError, setLiveError] = useState<string | null>(null);
   const liveMutationInFlight = useRef(new Set<string>());
   // Descarta respostas iniciadas antes de uma troca/encerramento de sessão.
   const liveRefreshGeneration = useRef(0);
+  const fullDataLoadedRef = useRef(!liveMode);
+  const fullDataStaleRef = useRef(false);
+  const fullLoadInFlight = useRef<Promise<void> | null>(null);
   const [remotePreventiveList, setRemotePreventiveList] = useState<AlertaPreventivaItem[]>([]);
   const [remoteTireAlerts, setRemoteTireAlerts] = useState<AlertaRemold[]>([]);
   const [remoteCentrosCustoResumo, setRemoteCentrosCustoResumo] = useState<CentrosCustoConsolidado | null>(null);
@@ -329,78 +349,245 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
     (arr) => Array.isArray(arr) ? arr.map((c) => ({ tipo: 'Outros', fornecedor: '', veiculoId: '', ...c })) : []
   );
 
+  const applyFullBootstrap = (
+    d: {
+      company: EmpresaConfig; vehicles: Veiculo[]; tires: Pneu[];
+      maintenances: Manutencao[]; fines: Multa[]; fuelings: Abastecimento[];
+      preventiveList: AlertaPreventivaItem[]; tireAlerts: AlertaRemold[];
+      centrosCustoResumo?: CentrosCustoConsolidado | null;
+    },
+    nextTrips: Viagem[],
+    nextCosts: CustoFixo[],
+    nextAccounts: ContaPagar[],
+    nextPlans: PagamentoPlano[]
+  ) => {
+    setCompany(normalizeCompanyConfig(d.company)); setVehicles(d.vehicles); setTires(d.tires);
+    setMaintenances(d.maintenances); setFines(d.fines); setFuelings(d.fuelings);
+    setTrips(nextTrips); setCustosFixos(nextCosts);
+    setContas(nextAccounts); setPagamentos(nextPlans);
+    setRemotePreventiveList(d.preventiveList || []);
+    setRemoteTireAlerts(d.tireAlerts || []);
+    setRemoteCentrosCustoResumo(d.centrosCustoResumo ?? null);
+    setSelectedChassisVehicleId(prev => d.vehicles.some(v => v.id === prev) ? prev : (d.vehicles[0]?.id || ''));
+    fullDataLoadedRef.current = true;
+    fullDataStaleRef.current = false;
+    setHasLoadedFullData(true);
+    setHasLoadedLiveData(true);
+    setLiveError(null);
+  };
+
   const refreshLiveData = async () => {
     if (!liveMode) return;
+    if (fullLoadInFlight.current) return fullLoadInFlight.current;
     const generation = ++liveRefreshGeneration.current;
     setIsLoadingLiveData(true);
+    const task = (async () => {
+      try {
+        // Todas as listas são consultadas antes da publicação do estado. Se uma
+        // falhar, não exibimos dados locais/antigos fingindo que vieram da API.
+        const [bootstrap, tripsResp, costsResp, accountsResp, plansResp] = await Promise.all([
+          httpClient.get<{
+            company: EmpresaConfig; vehicles: Veiculo[]; tires: Pneu[];
+            maintenances: Manutencao[]; fines: Multa[]; fuelings: Abastecimento[];
+            preventiveList: AlertaPreventivaItem[]; tireAlerts: AlertaRemold[];
+            centrosCustoResumo?: CentrosCustoConsolidado | null;
+          }>('/bootstrap', { timeout: 30000 }),
+          readAllPages('/viagens', 500),
+          readAllPages('/custos-fixos', 500),
+          readAllPages('/financeiro/contas', 500),
+          readAllPages('/financeiro/pagamentos', 1000),
+        ]);
+        const d = bootstrap.data;
+        const nextTrips = mapTrips(tripsResp);
+        const nextCosts = mapCosts(costsResp);
+        const nextAccounts = mapAccounts(accountsResp);
+        const nextPlans = mapPlans(plansResp);
+        // Resposta de uma sessão anterior nunca pode sobrescrever dados da atual.
+        if (generation !== liveRefreshGeneration.current) return;
+        applyFullBootstrap(d, nextTrips, nextCosts, nextAccounts, nextPlans);
+      } catch (error) {
+        if (generation !== liveRefreshGeneration.current) return;
+        setLiveError(friendlyError(error, 'Não foi possível carregar as informações. Tente novamente.'));
+        throw error;
+      } finally {
+        fullLoadInFlight.current = null;
+        if (generation === liveRefreshGeneration.current) setIsLoadingLiveData(false);
+      }
+    })();
+    fullLoadInFlight.current = task;
+    return task;
+  };
+
+  const refreshShellData = async (force = false) => {
+    if (!liveMode) return;
+    const generation = ++liveRefreshGeneration.current;
     try {
-      // Todas as listas são consultadas antes da publicação do estado. Se uma
-      // falhar, não exibimos dados locais/antigos fingindo que vieram da API.
-      const [bootstrap, tripsResp, costsResp, accountsResp, plansResp] = await Promise.all([
-        httpClient.get<{
-          company: EmpresaConfig; vehicles: Veiculo[]; tires: Pneu[];
-          maintenances: Manutencao[]; fines: Multa[]; fuelings: Abastecimento[];
-          preventiveList: AlertaPreventivaItem[]; tireAlerts: AlertaRemold[];
-          centrosCustoResumo?: CentrosCustoConsolidado | null;
-        }>('/bootstrap', { timeout: 30000 }),
-        readAllPages('/viagens', 500),
-        readAllPages('/custos-fixos', 500),
-        readAllPages('/financeiro/contas', 500),
-        readAllPages('/financeiro/pagamentos', 1000),
-      ]);
-      const d = bootstrap.data;
-      const nextTrips = mapTrips(tripsResp);
-      const nextCosts = mapCosts(costsResp);
-      const nextAccounts = mapAccounts(accountsResp);
-      const nextPlans = mapPlans(plansResp);
-      // Resposta de uma sessão anterior nunca pode sobrescrever dados da atual.
+      const shell = await queryCache.fetch({
+        resource: 'bootstrap:shell',
+        domains: ['company', 'vehicles', 'alerts'],
+        staleTimeMs: CACHE_TTL_MS.catalog,
+        force,
+        fetcher: (signal) => fetchBootstrapShell(signal),
+      });
       if (generation !== liveRefreshGeneration.current) return;
-      setCompany(normalizeCompanyConfig(d.company)); setVehicles(d.vehicles); setTires(d.tires);
-      setMaintenances(d.maintenances); setFines(d.fines); setFuelings(d.fuelings);
-      setTrips(nextTrips); setCustosFixos(nextCosts);
-      setContas(nextAccounts); setPagamentos(nextPlans);
-      setRemotePreventiveList(d.preventiveList || []);
-      setRemoteTireAlerts(d.tireAlerts || []);
-      setRemoteCentrosCustoResumo(d.centrosCustoResumo ?? null);
-      setSelectedChassisVehicleId(prev => d.vehicles.some(v => v.id === prev) ? prev : (d.vehicles[0]?.id || ''));
+      // Compatibilidade com fixtures/backends antigos que não expõem /bootstrap/shell:
+      if (!shell || typeof shell !== 'object' || !('company' in shell) || !Array.isArray(shell.vehicles)) {
+        await refreshLiveData();
+        return;
+      }
+      setCompany(normalizeCompanyConfig(shell.company));
+      setVehicles(shell.vehicles);
+      setRemoteTireAlerts(Array.isArray(shell.tireAlerts) ? shell.tireAlerts : []);
+      setSelectedChassisVehicleId((prev) =>
+        shell.vehicles.some((v) => v.id === prev) ? prev : (shell.vehicles[0]?.id || '')
+      );
       setHasLoadedLiveData(true);
       setLiveError(null);
+      setIsLoadingLiveData(false);
     } catch (error) {
       if (generation !== liveRefreshGeneration.current) return;
+      const isCanceled =
+        error instanceof StaleSessionError ||
+        (error as { name?: string; code?: string })?.name === 'AbortError' ||
+        (error as { name?: string; code?: string })?.name === 'CanceledError' ||
+        (error as { code?: string })?.code === 'ERR_CANCELED';
+      if (isCanceled) {
+        setIsLoadingLiveData(false);
+        return;
+      }
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      if (status === 404 || status === 405) {
+        await refreshLiveData();
+        return;
+      }
       setLiveError(friendlyError(error, 'Não foi possível carregar as informações. Tente novamente.'));
-      throw error;
-    } finally {
-      if (generation === liveRefreshGeneration.current) setIsLoadingLiveData(false);
+      setIsLoadingLiveData(false);
+    }
+  };
+
+  const ensureFullDataLoaded = async (force = false) => {
+    if (!liveMode) return;
+    if (!force && fullDataLoadedRef.current && !fullDataStaleRef.current) return;
+    await refreshLiveData();
+  };
+
+  const invalidateCacheDomains = (domains: readonly CacheDomain[]) => {
+    queryCache.invalidateDomains(domains);
+    fullDataStaleRef.current = true;
+  };
+
+  const refreshSelectiveAfterMutation = async (domains: readonly CacheDomain[]) => {
+    const set = new Set<CacheDomain>(domains);
+    queryCache.invalidateDomains(domains);
+    fullDataStaleRef.current = true;
+
+    const needsShell = set.has('vehicles') || set.has('company') || set.has('alerts') || set.has('tires');
+    if (needsShell) {
+      await refreshShellData(true);
+    }
+
+    // Atualiza seletivamente slices já carregados (ex.: Dashboard/Financeiro/Modais) sem disparar 5 requests redundantes.
+    if (!fullDataLoadedRef.current) return;
+    const generation = liveRefreshGeneration.current;
+    const tasks: Promise<void>[] = [];
+    if (set.has('trips')) {
+      tasks.push(
+        readAllPages('/viagens', 500).then((rows) => {
+          if (generation === liveRefreshGeneration.current) setTrips(mapTrips(rows));
+        })
+      );
+    }
+    if (set.has('fixedCosts')) {
+      tasks.push(
+        readAllPages('/custos-fixos', 500).then((rows) => {
+          if (generation === liveRefreshGeneration.current) setCustosFixos(mapCosts(rows));
+        })
+      );
+    }
+    if (set.has('finance')) {
+      tasks.push(
+        readAllPages('/financeiro/contas', 500).then((rows) => {
+          if (generation === liveRefreshGeneration.current) setContas(mapAccounts(rows));
+        }),
+        readAllPages('/financeiro/pagamentos', 1000).then((rows) => {
+          if (generation === liveRefreshGeneration.current) setPagamentos(mapPlans(rows));
+        })
+      );
+    }
+    if (set.has('tires')) {
+      tasks.push(
+        httpClient.get<Pneu[]>('/pneus', { timeout: 25000 }).then((r) => {
+          if (generation === liveRefreshGeneration.current && Array.isArray(r.data)) setTires(r.data);
+        })
+      );
+    }
+    if (set.has('fuelings')) {
+      tasks.push(
+        httpClient.get<Abastecimento[]>('/abastecimentos', { timeout: 25000 }).then((r) => {
+          if (generation === liveRefreshGeneration.current && Array.isArray(r.data)) setFuelings(r.data);
+        })
+      );
+    }
+    if (set.has('maintenances')) {
+      tasks.push(
+        httpClient.get<Manutencao[]>('/manutencoes', { timeout: 25000 }).then((r) => {
+          if (generation === liveRefreshGeneration.current && Array.isArray(r.data)) setMaintenances(r.data);
+        })
+      );
+    }
+    if (set.has('fines')) {
+      tasks.push(
+        httpClient.get<Multa[]>('/multas', { timeout: 25000 }).then((r) => {
+          if (generation === liveRefreshGeneration.current && Array.isArray(r.data)) setFines(r.data);
+        })
+      );
+    }
+    if (tasks.length) {
+      await Promise.all(tasks);
+      if (generation === liveRefreshGeneration.current) {
+        fullDataStaleRef.current = false;
+      }
     }
   };
 
   useEffect(() => {
     if (!liveMode) return;
-    // Não carregar dados fictícios quando o backend não responder.
-    const reload = () => { setIsLoadingLiveData(true); void refreshLiveData().catch(() => {}); };
+    // Carregamento progressivo: inicia com shell leve (empresa, veículos e alertas) sem bloquear abas paginadas.
+    const reload = () => {
+      setIsLoadingLiveData(true);
+      void refreshShellData(true).catch(() => {});
+    };
     const clear = () => {
       liveRefreshGeneration.current += 1;
+      fullDataLoadedRef.current = false;
+      fullDataStaleRef.current = false;
+      fullLoadInFlight.current = null;
+      queryCache.clearAll();
       setCompany({ ...INITIAL_COMPANY, nomeEmpresa: 'Sem sessão', cnpj: '' });
       setVehicles([]); setTires([]); setMaintenances([]); setFuelings([]);
       setFines([]); setTrips([]); setCustosFixos([]); setPagamentos([]); setContas([]);
       setRemotePreventiveList([]); setRemoteTireAlerts([]); setRemoteCentrosCustoResumo(null); setLiveError(null);
       setHasLoadedLiveData(false);
+      setHasLoadedFullData(false);
     };
     const onDashboardRevoked = () => {
+      queryCache.invalidateDomains(['dashboard']);
       setRemoteCentrosCustoResumo(null);
     };
-    const sessionChanged = () => {clear(); reload();};
+    const sessionChanged = () => { clear(); reload(); };
     window.addEventListener('frotawise:session-changed', sessionChanged);
     window.addEventListener('frotawise:session-ended', clear);
     window.addEventListener('frotawise:dashboard-revoked', onDashboardRevoked);
-    reload();
+    if (isAuthenticated && authScopeKey) {
+      reload();
+    }
     return () => {
       window.removeEventListener('frotawise:session-changed', sessionChanged);
       window.removeEventListener('frotawise:session-ended', clear);
       window.removeEventListener('frotawise:dashboard-revoked', onDashboardRevoked);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveMode]);
+  }, [liveMode, isAuthenticated, authScopeKey]);
 
   const runLiveRequest = async <T = unknown>(
     method: 'post'|'put'|'patch'|'delete',
@@ -420,7 +607,13 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
       const headers = idempotent ? {'Idempotency-Key': retryKey || crypto.randomUUID()} : undefined;
       const resp = await httpClient.request<T>({method, url: path, data: payload, headers, timeout: 30000});
       try {
-        await refreshLiveData();
+        const affected = domainsForMutation(method, path);
+        if (affected.length === ALL_CACHE_DOMAINS.length) {
+          queryCache.invalidateDomains(affected);
+          await refreshLiveData();
+        } else {
+          await refreshSelectiveAfterMutation(affected);
+        }
       } catch {
         // O write já foi confirmado: nunca sugerir repetir cegamente uma operação financeira.
         showToast('Operação salva, mas a atualização dos dados falhou. Recarregue para conferir.', 'error');
@@ -801,6 +994,7 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
     mud.length ? ` Hodômetro ajustado (${mud.join('; ')}).` : '';
 
   const startEditFuel = (f: Abastecimento) => {
+    setFuelings((prev) => (prev.some((x) => x.id === f.id) ? prev : [f, ...prev]));
     setEditingFuelId(f.id);
     setShowFuelModal(true);
   };
@@ -824,6 +1018,7 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
   };
 
   const startEditMaint = (m: Manutencao) => {
+    setMaintenances((prev) => (prev.some((x) => x.id === m.id) ? prev : [m, ...prev]));
     setEditingMaintId(m.id);
     setShowMaintenanceModal(true);
   };
@@ -845,6 +1040,7 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
   };
 
   const startEditFine = (f: Multa) => {
+    setFines((prev) => (prev.some((x) => x.id === f.id) ? prev : [f, ...prev]));
     setEditingFineId(f.id);
     setShowFineModal(true);
   };
@@ -869,6 +1065,7 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
   };
 
   const startEditTire = (t: Pneu) => {
+    setTires((prev) => (prev.some((x) => x.id === t.id) ? prev : [t, ...prev]));
     setEditingTireId(t.id);
     setShowTireModal(true);
   };
@@ -1042,7 +1239,8 @@ export function FrotaWiseProvider({ children }: { children: React.ReactNode }) {
         handleDeleteFuel,
         syncOdometers,
         handleExportBackup,
-        liveMode, isLoadingLiveData, hasLoadedLiveData, pendingMutationCount, liveError, refreshLiveData, runLiveMutation, runLiveRequest,
+        liveMode, isLoadingLiveData, hasLoadedLiveData, hasLoadedFullData, pendingMutationCount, liveError,
+        refreshLiveData, refreshShellData, ensureFullDataLoaded, invalidateCacheDomains, runLiveMutation, runLiveRequest,
       }}
     >
       {children}

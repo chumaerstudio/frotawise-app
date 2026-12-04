@@ -100,3 +100,26 @@ export function normalizarViagens(arr: unknown): Viagem[] {
       obs: String(t.obs || ''),
     }));
 }
+
+/**
+ * Ordenação operacional de viagens (idêntica ao backend):
+ * 1. Em andamento primeiro (data mais antiga primeiro, desempate por número desc)
+ * 2. Concluídas em seguida (mais recentes primeiro: data desc, número desc)
+ */
+export function sortTripsOperational<
+  T extends Pick<Viagem, 'kmFinal' | 'data' | 'numero' | 'id'>,
+>(list: T[]): T[] {
+  return [...list].sort((a, b) => {
+    const aOpen = a.kmFinal === null ? 0 : 1;
+    const bOpen = b.kmFinal === null ? 0 : 1;
+    if (aOpen !== bOpen) return aOpen - bOpen;
+    if (aOpen === 0) {
+      const cmpData = String(a.data).localeCompare(String(b.data));
+      if (cmpData !== 0) return cmpData;
+      return b.numero - a.numero || b.id.localeCompare(a.id);
+    }
+    const cmpData = String(b.data).localeCompare(String(a.data));
+    if (cmpData !== 0) return cmpData;
+    return b.numero - a.numero || b.id.localeCompare(a.id);
+  });
+}

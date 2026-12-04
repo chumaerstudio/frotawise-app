@@ -1,4 +1,5 @@
 import { STORAGE_KEYS } from '@/config/constants';
+import { queryCache } from '@/lib/queryCache';
 
 export const queryKeys = {
   all: (tenantId: string) => ['frotawise', tenantId] as const,
@@ -33,6 +34,7 @@ export function releaseInFlightController(controller: AbortController): void {
 }
 
 export function clearSessionScopedCaches(): void {
+  queryCache.clearAll();
   for (const controller of activeControllers) {
     controller.abort();
   }

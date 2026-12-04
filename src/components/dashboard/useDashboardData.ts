@@ -8,6 +8,7 @@ import { buildPayables, formatDateShort, localToday } from '@/services/financeir
 import { totalItensViagem } from '@/services/viagensService';
 import { formatCurrency, formatMaintenanceCategory, formatNumber } from '@/services/api';
 import { friendlyError } from '@/lib/errors';
+import { CACHE_TTL_MS, queryCache, StaleSessionError } from '@/lib/queryCache';
 import type { CentrosCustoConsolidado } from '@/types/frotawise';
 import type { WidgetId } from './types';
 
@@ -101,7 +102,15 @@ export function useDashboardData(activeWidgets: WidgetId[]) {
     preventiveAlerts,
     centrosCustoResumo: bootstrapSummary,
     liveMode,
+    ensureFullDataLoaded,
   } = store;
+
+  useEffect(() => {
+    if (liveMode && capabilities.canAccessDashboard) {
+      void ensureFullDataLoaded().catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveMode, capabilities.canAccessDashboard, usuario?.id, usuario?.tenantId]);
 
   const today = localToday();
   const currentMonth = today.slice(0, 7);
@@ -132,23 +141,32 @@ export function useDashboardData(activeWidgets: WidgetId[]) {
   const summaryGen = useRef(0);
   const summaryAbort = useRef<AbortController | null>(null);
 
-  const fetchFinancialSummary = useCallback(async () => {
+  const fetchFinancialSummary = useCallback(async (force = false) => {
     summaryAbort.current?.abort();
     const gen = ++summaryGen.current;
-    if (!enabled || bootstrap) return;
+    if (!enabled || (bootstrap && !force)) return;
 
     const controller = new AbortController();
     summaryAbort.current = controller;
     setResponse({ key: queryKey });
 
     try {
-      const data = await dashboardService.getCentrosCustoConsolidado(
-        { periodo, centroCustoId: centroCustoFiltro },
-        controller.signal
-      );
+      const data = await queryCache.fetch({
+        resource: 'dashboard:centros-custo',
+        params: { periodo, centroCustoId: centroCustoFiltro },
+        domains: ['dashboard', 'finance'],
+        staleTimeMs: CACHE_TTL_MS.financial,
+        force,
+        fetcher: (signal) =>
+          dashboardService.getCentrosCustoConsolidado(
+            { periodo, centroCustoId: centroCustoFiltro },
+            signal
+          ),
+      });
       if (controller.signal.aborted || gen !== summaryGen.current) return;
       setResponse({ key: queryKey, summary: data });
     } catch (err: unknown) {
+      if (err instanceof StaleSessionError) return;
       if (controller.signal.aborted || gen !== summaryGen.current) return;
       setResponse({ key: queryKey, error: friendlyError(err, 'Não foi possível carregar o consolidado financeiro do período.') });
     }
@@ -160,6 +178,15 @@ export function useDashboardData(activeWidgets: WidgetId[]) {
       summaryAbort.current?.abort();
     };
   }, [fetchFinancialSummary, usuario?.id, usuario?.tenantId]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    return queryCache.subscribe((invalidated) => {
+      if (invalidated.has('finance') || invalidated.has('dashboard')) {
+        void fetchFinancialSummary(true);
+      }
+    });
+  }, [enabled, fetchFinancialSummary]);
 
   useEffect(() => {
     const onRevoked = () => {

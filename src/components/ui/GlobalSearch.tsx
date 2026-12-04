@@ -11,9 +11,17 @@ type Result = { key: string; title: string; description: string; keywords: strin
 
 export function GlobalSearch({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
-  const { vehicles, tires, maintenances, fines, fuelings, trips, setSelectedChassisVehicleId } = useEstoquePneus();
+  const { vehicles, tires, maintenances, fines, fuelings, trips, setSelectedChassisVehicleId, liveMode, ensureFullDataLoaded } = useEstoquePneus();
   const [query, setQuery] = useState('');
-  useEffect(() => { if (open) setQuery(''); }, [open]);
+  useEffect(() => {
+    if (open) {
+      setQuery('');
+      if (liveMode) {
+        void ensureFullDataLoaded().catch(() => {});
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, liveMode]);
 
   const results = useMemo<Result[]>(() => {
     if (!open || !query.trim()) return [];

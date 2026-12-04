@@ -1,8 +1,18 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Wrench, FileWarning, Plus, Calendar, Eye, Pencil, Trash2 } from 'lucide-react';
+import {
+  Wrench,
+  FileWarning,
+  Plus,
+  Calendar,
+  Eye,
+  Pencil,
+  Trash2,
+  AlertTriangle,
+  RefreshCw,
+} from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { useAuth } from '@/hooks/useAuth';
 import {
@@ -12,15 +22,39 @@ import {
   formatNumber,
   sameMaintenanceCategory,
 } from '@/services/api';
-import { Btn, Chip, Empty, Modal, Plate, PlateFilter } from '@/components/ui';
+import { AppSelect, Btn, Chip, Empty, Modal, Pagination, Plate, PlateFilter } from '@/components/ui';
 import { getMultaStatusTone } from '@/services/statusTones';
 import { ehNic, multaOriginalDaNic, nicsDaMulta, normPlaca } from '@/services/multasService';
 import { CustoFixoModal } from '@/components/custos/CustoFixoModal';
-import { idCompetencia, situacaoDoCusto, totalMensalVigente, vencimentoDaCompetencia, vigenteNoMes } from '@/services/custosFixosService';
-import { localToday } from '@/services/financeiroLocal';
+import {
+  idCompetencia,
+  situacaoDoCusto,
+  totalMensalVigente,
+  vencimentoDaCompetencia,
+  vigenteNoMes,
+} from '@/services/custosFixosService';
+import { formatDateBR, localToday } from '@/services/financeiroLocal';
 import { costPayload } from '@/services/operacional39Service';
 import type { CustoFixo, Multa } from '@/types/frotawise';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
+import { useCachedQuery } from '@/hooks/useCachedQuery';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { CACHE_TTL_MS } from '@/lib/queryCache';
+import {
+  fetchCustosFixosPaginado,
+  fetchManutencoesPaginado,
+  fetchMultasPaginado,
+  type CustoFixoPaginadoItem,
+  type ManutencaoPaginadaItem,
+  type MultaPaginadaItem,
+} from '@/services/paginatedApi';
+
+const FINE_STATUS_OPTIONS = [
+  { value: 'todos', label: 'Todas as situações' },
+  { value: 'Pendente', label: 'Pendente' },
+  { value: 'Em Recurso', label: 'Em Recurso' },
+  { value: 'Paga', label: 'Paga' },
+];
 
 export default function CustosMultasPage() {
   const router = useRouter();
@@ -41,7 +75,9 @@ export default function CustosMultasPage() {
     setPagamentos,
     showToast,
     setPendingConfirmation,
-    liveMode, runLiveMutation,
+    liveMode,
+    runLiveMutation,
+    ensureFullDataLoaded,
   } = useEstoquePneus();
 
   const { capabilities } = useAuth();
@@ -50,27 +86,134 @@ export default function CustosMultasPage() {
   const canManageFixed = !liveMode || capabilities.canManageFixedCosts;
 
   const selectedTab = searchParams.get('aba');
-  const expenseSubTab: 'maintenances' | 'fines' | 'fixed' = selectedTab === 'fines' || selectedTab === 'fixed' ? selectedTab : 'maintenances';
-  const setExpenseSubTab = (tab: 'maintenances' | 'fines' | 'fixed') => router.push(`/custos-multas?aba=${tab}`, { scroll: false });
-  const [fixedPlate, setFixedPlate] = useState('');
+  const expenseSubTab: 'maintenances' | 'fines' | 'fixed' =
+    selectedTab === 'fines' || selectedTab === 'fixed' ? selectedTab : 'maintenances';
+  const setExpenseSubTab = (tab: 'maintenances' | 'fines' | 'fixed') =>
+    router.push(`/custos-multas?aba=${tab}`, { scroll: false });
+
   const [fixedModal, setFixedModal] = useState<{ custo: CustoFixo | null } | null>(null);
   const [newCostKey, setNewCostKey] = useState('');
   const hoje = localToday();
   const mesAtual = hoje.slice(0, 7);
-  // Filtros por placa e categoria (um por aba), independentes entre si.
+
+  // Filtros e paginação independentes por aba
   const [maintPlate, setMaintPlate] = useState('');
+  const debouncedMaintPlate = useDebouncedValue(maintPlate, 250);
   const [maintCategory, setMaintCategory] = useState('');
+  const [maintPage, setMaintPage] = useState(1);
+  const [maintPageSize, setMaintPageSize] = useState(25);
+
   const [finePlate, setFinePlate] = useState('');
-  const [detailFineId, setDetailFineId] = useState<string | null>(null);
+  const debouncedFinePlate = useDebouncedValue(finePlate, 250);
+  const [fineStatus, setFineStatus] = useState('todos');
+  const [finePage, setFinePage] = useState(1);
+  const [finePageSize, setFinePageSize] = useState(25);
+  const [detailFine, setDetailFine] = useState<Multa | null>(null);
+
+  const [fixedPlate, setFixedPlate] = useState('');
+  const debouncedFixedPlate = useDebouncedValue(fixedPlate, 250);
+  const [fixedPage, setFixedPage] = useState(1);
+  const [fixedPageSize, setFixedPageSize] = useState(25);
+
+  useEffect(() => {
+    setMaintPage(1);
+  }, [debouncedMaintPlate, maintCategory, maintPageSize]);
+  useEffect(() => {
+    setFinePage(1);
+  }, [debouncedFinePlate, fineStatus, finePageSize]);
+  useEffect(() => {
+    setFixedPage(1);
+  }, [debouncedFixedPlate, fixedPageSize]);
+
+  // Carrega vínculos de NIC sob demanda quando o usuário abre detalhes de uma multa no modo API
+  useEffect(() => {
+    if (liveMode && detailFine) {
+      void ensureFullDataLoaded().catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveMode, detailFine]);
+
+  // Consultas paginadas (somente a aba ativa dispara fetch; as demais são servidas do cache quando visitadas)
+  const maintParams = useMemo(
+    () => ({
+      placa: debouncedMaintPlate.trim() || undefined,
+      categoria: maintCategory || undefined,
+      page: maintPage,
+      pageSize: maintPageSize,
+    }),
+    [debouncedMaintPlate, maintCategory, maintPage, maintPageSize]
+  );
+  const maintQuery = useCachedQuery({
+    resource: 'manutencoes:paginado',
+    params: maintParams,
+    domains: ['maintenances', 'vehicles'],
+    staleTimeMs: CACHE_TTL_MS.operational,
+    enabled: liveMode && expenseSubTab === 'maintenances',
+    fetcher: (signal) => fetchManutencoesPaginado(maintParams, signal),
+    errorFallback: 'Não foi possível carregar as manutenções.',
+  });
+
+  const finesParams = useMemo(
+    () => ({
+      placa: debouncedFinePlate.trim() || undefined,
+      status: fineStatus !== 'todos' ? fineStatus : undefined,
+      page: finePage,
+      pageSize: finePageSize,
+    }),
+    [debouncedFinePlate, fineStatus, finePage, finePageSize]
+  );
+  const finesQuery = useCachedQuery({
+    resource: 'multas:paginado',
+    params: finesParams,
+    domains: ['fines', 'vehicles'],
+    staleTimeMs: CACHE_TTL_MS.operational,
+    enabled: liveMode && expenseSubTab === 'fines',
+    fetcher: (signal) => fetchMultasPaginado(finesParams, signal),
+    errorFallback: 'Não foi possível carregar as multas.',
+  });
+
+  const fixedParams = useMemo(
+    () => ({
+      placa: debouncedFixedPlate.trim() || undefined,
+      page: fixedPage,
+      pageSize: fixedPageSize,
+    }),
+    [debouncedFixedPlate, fixedPage, fixedPageSize]
+  );
+  const fixedQuery = useCachedQuery({
+    resource: 'custos-fixos:paginado',
+    params: fixedParams,
+    domains: ['fixedCosts', 'finance', 'vehicles'],
+    staleTimeMs: CACHE_TTL_MS.operational,
+    enabled: liveMode && expenseSubTab === 'fixed',
+    fetcher: (signal) => fetchCustosFixosPaginado(fixedParams, signal),
+    errorFallback: 'Não foi possível carregar os custos fixos.',
+  });
 
   const plates = useMemo(() => vehicles.map((v) => v.placa).sort(), [vehicles]);
-  const plateOf = (veiculoId: string) => vehicles.find((v) => v.id === veiculoId)?.placa;
-  const matchPlate = (veiculoId: string, query: string) => {
-    const q = normPlaca(query);
-    return !q || normPlaca(plateOf(veiculoId)).includes(q);
-  };
+  const vehMap = useMemo(() => new Map(vehicles.map((v) => [v.id, v])), [vehicles]);
+  const plateOf = (veiculoId: string) => vehMap.get(veiculoId)?.placa;
 
-  const maintCategoryOptions = useMemo(() => {
+  // Fallback local (DEMO) com paginação real em todas as 3 abas
+  const demoMaint = useMemo(() => {
+    if (liveMode) return null;
+    const q = normPlaca(debouncedMaintPlate);
+    const filtered = maintenances
+      .filter(
+        (m) =>
+          (!q || normPlaca(vehMap.get(m.veiculoId)?.placa).includes(q)) &&
+          (!maintCategory || sameMaintenanceCategory(m.categoria, maintCategory))
+      )
+      .sort((a, b) => String(b.data).localeCompare(String(a.data)) || b.id.localeCompare(a.id));
+    const totalItems = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalItems / maintPageSize));
+    const safePage = Math.min(maintPage, totalPages);
+    const items: ManutencaoPaginadaItem[] = filtered
+      .slice((safePage - 1) * maintPageSize, safePage * maintPageSize)
+      .map((m) => {
+        const v = vehMap.get(m.veiculoId);
+        return { ...m, veiculoPlaca: v?.placa || '', veiculoUf: v?.uf || 'BR' };
+      });
     const extras: string[] = [];
     for (const m of maintenances) {
       const cat = formatMaintenanceCategory(m.categoria);
@@ -82,54 +225,147 @@ export default function CustosMultasPage() {
         extras.push(cat);
       }
     }
-    return [...CATEGORIAS_MANUTENCAO, ...extras];
-  }, [maintenances]);
+    return {
+      items,
+      pagination: {
+        page: safePage,
+        pageSize: maintPageSize,
+        totalItems,
+        totalPages,
+        hasNext: safePage < totalPages,
+        hasPrev: safePage > 1,
+      },
+      summary: {
+        totalRegistros: maintenances.length,
+        totalFiltrado: totalItems,
+        valorTotal: filtered.reduce((s, m) => s + (Number(m.valor) || 0), 0),
+        valorTotalGeral: totalMaintenanceCost,
+        preventivas: filtered.filter((m) => m.tipo === 'Preventiva').length,
+        corretivas: filtered.filter((m) => m.tipo === 'Corretiva').length,
+      },
+      facets: { categorias: [...CATEGORIAS_MANUTENCAO, ...extras] },
+    };
+  }, [liveMode, maintenances, vehMap, debouncedMaintPlate, maintCategory, maintPage, maintPageSize, totalMaintenanceCost]);
 
-  const visibleMaint = useMemo(
-    () =>
-      maintenances.filter(
-        (m) =>
-          matchPlate(m.veiculoId, maintPlate) &&
-          (!maintCategory || sameMaintenanceCategory(m.categoria, maintCategory))
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [maintenances, maintPlate, maintCategory, vehicles]
-  );
-  const visibleFines = useMemo(
-    () => fines.filter((f) => matchPlate(f.veiculoId, finePlate)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [fines, finePlate, vehicles]
-  );
-  const sum = (arr: { valor: number }[]) => arr.reduce((a, x) => a + (Number(x.valor) || 0), 0);
+  const demoFines = useMemo(() => {
+    if (liveMode) return null;
+    const q = normPlaca(debouncedFinePlate);
+    const filtered = fines
+      .filter(
+        (f) =>
+          (!q || normPlaca(vehMap.get(f.veiculoId)?.placa).includes(q)) &&
+          (fineStatus === 'todos' || f.status === fineStatus)
+      )
+      .sort((a, b) => String(b.data).localeCompare(String(a.data)) || b.id.localeCompare(a.id));
+    const totalItems = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalItems / finePageSize));
+    const safePage = Math.min(finePage, totalPages);
+    const items: MultaPaginadaItem[] = filtered
+      .slice((safePage - 1) * finePageSize, safePage * finePageSize)
+      .map((f) => {
+        const v = vehMap.get(f.veiculoId);
+        return {
+          ...f,
+          veiculoPlaca: v?.placa || '',
+          veiculoUf: v?.uf || 'BR',
+          nicsVinculadasCount: ehNic(f) ? 0 : nicsDaMulta(fines, f.id).length,
+        };
+      });
+    return {
+      items,
+      pagination: {
+        page: safePage,
+        pageSize: finePageSize,
+        totalItems,
+        totalPages,
+        hasNext: safePage < totalPages,
+        hasPrev: safePage > 1,
+      },
+      summary: {
+        totalRegistros: fines.length,
+        totalFiltrado: totalItems,
+        valorTotal: filtered.reduce((s, f) => s + (Number(f.valor) || 0), 0),
+        valorTotalGeral: totalFinesCost,
+        pendentes: filtered.filter((f) => f.status === 'Pendente').length,
+        pagas: filtered.filter((f) => f.status === 'Paga').length,
+        emRecurso: filtered.filter((f) => f.status === 'Em Recurso').length,
+      },
+    };
+  }, [liveMode, fines, vehMap, debouncedFinePlate, fineStatus, finePage, finePageSize, totalFinesCost]);
 
-  const detailFine = fines.find((f) => f.id === detailFineId) || null;
+  const demoFixed = useMemo(() => {
+    if (liveMode) return null;
+    const q = normPlaca(debouncedFixedPlate);
+    const filtered = custosFixos
+      .filter((c) => !q || normPlaca(vehMap.get(c.veiculoId)?.placa).includes(q))
+      .sort(
+        (a, b) =>
+          (vehMap.get(a.veiculoId)?.placa || '').localeCompare(vehMap.get(b.veiculoId)?.placa || '') ||
+          a.descricao.localeCompare(b.descricao)
+      );
+    const totalItems = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalItems / fixedPageSize));
+    const safePage = Math.min(fixedPage, totalPages);
+    const items: CustoFixoPaginadoItem[] = filtered
+      .slice((safePage - 1) * fixedPageSize, safePage * fixedPageSize)
+      .map((c) => {
+        const v = vehMap.get(c.veiculoId);
+        let statusFinanceiroMes: CustoFixoPaginadoItem['statusFinanceiroMes'] = null;
+        if (vigenteNoMes(c, mesAtual)) {
+          const plan = pagamentos.find((p) => p.origem === 'custoFixo' && p.origemId === idCompetencia(c.id, mesAtual));
+          const venc = vencimentoDaCompetencia(mesAtual, c.diaVencimento);
+          if (plan?.pagas?.[0]) statusFinanceiroMes = { label: 'Pago', tone: 'teal', venc };
+          else statusFinanceiroMes = venc < hoje ? { label: 'Vencido', tone: 'red', venc } : { label: 'A vencer', tone: 'blue', venc };
+        }
+        return {
+          ...c,
+          veiculoPlaca: v?.placa || '',
+          veiculoUf: v?.uf || 'BR',
+          statusFinanceiroMes,
+        };
+      });
+    return {
+      items,
+      pagination: {
+        page: safePage,
+        pageSize: fixedPageSize,
+        totalItems,
+        totalPages,
+        hasNext: safePage < totalPages,
+        hasPrev: safePage > 1,
+      },
+      summary: {
+        totalRegistros: custosFixos.length,
+        totalFiltrado: totalItems,
+        totalMensalVigente: totalMensalVigente(custosFixos, mesAtual),
+        porVeiculo: vehicles
+          .map((v) => ({ veiculoId: v.id, placa: v.placa, uf: v.uf, total: totalMensalVigente(custosFixos, mesAtual, v.id) }))
+          .filter((x) => x.total > 0),
+      },
+    };
+  }, [liveMode, custosFixos, vehicles, vehMap, pagamentos, mesAtual, hoje, debouncedFixedPlate, fixedPage, fixedPageSize]);
 
-  const visibleFixed = useMemo(
-    () =>
-      custosFixos
-        .filter((c) => matchPlate(c.veiculoId, fixedPlate))
-        .sort((a, b) => (plateOf(a.veiculoId) || '').localeCompare(plateOf(b.veiculoId) || '') || a.descricao.localeCompare(b.descricao)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [custosFixos, fixedPlate, vehicles]
-  );
-  const totalFixoMes = totalMensalVigente(custosFixos, mesAtual);
-  const porVeiculo = useMemo(
-    () =>
-      vehicles
-        .map((v) => ({ v, total: totalMensalVigente(custosFixos, mesAtual, v.id) }))
-        .filter((x) => x.total > 0),
-    [vehicles, custosFixos, mesAtual]
-  );
-  // Situação do mês atual no Financeiro (a baixa é feita lá).
-  const statusFinanceiro = (c: CustoFixo) => {
-    if (!vigenteNoMes(c, mesAtual)) return null;
-    const plan = pagamentos.find((p) => p.origem === 'custoFixo' && p.origemId === idCompetencia(c.id, mesAtual));
-    const venc = vencimentoDaCompetencia(mesAtual, c.diaVencimento);
-    if (plan?.pagas?.[0]) return { label: 'Pago', tone: 'teal' as const, venc };
-    return venc < hoje ? { label: 'Vencido', tone: 'red' as const, venc } : { label: 'A vencer', tone: 'blue' as const, venc };
-  };
+  const activeMaint = liveMode ? maintQuery.data : demoMaint;
+  const activeFines = liveMode ? finesQuery.data : demoFines;
+  const activeFixed = liveMode ? fixedQuery.data : demoFixed;
+
+  const maintCategoryOptions = useMemo(() => {
+    const rawCats = activeMaint?.facets?.categorias ?? [...CATEGORIAS_MANUTENCAO];
+    const merged: string[] = [...CATEGORIAS_MANUTENCAO];
+    for (const c of rawCats) {
+      const formatted = formatMaintenanceCategory(c);
+      if (formatted && !merged.some((existing) => sameMaintenanceCategory(existing, formatted))) {
+        merged.push(formatted);
+      }
+    }
+    return [
+      { value: '', label: 'Todas as categorias' },
+      ...merged.map((cat) => ({ value: cat, label: cat })),
+    ];
+  }, [activeMaint?.facets?.categorias]);
+
   const saveFixed = (c: CustoFixo, onServerError?: (err: unknown) => void) => {
-    const exists = custosFixos.some((x) => x.id === c.id);
+    const exists = Boolean(fixedModal?.custo);
     if (liveMode) {
       void runLiveMutation(
         exists ? 'put' : 'post',
@@ -152,19 +388,27 @@ export default function CustosMultasPage() {
         : `Custo fixo lançado: ${formatCurrency(c.valorMensal)}/mês no Financeiro.`
     );
   };
-  const deleteFixed = (c: CustoFixo) => {
+
+  const deleteFixed = (c: CustoFixo & { veiculoPlaca?: string }) => {
+    const plateText = c.veiculoPlaca || plateOf(c.veiculoId) || 'N/A';
     setPendingConfirmation({
       title: `Excluir custo fixo “${c.descricao}”?`,
-      description: liveMode ? `Veículo ${plateOf(c.veiculoId) || 'N/A'}. Custos com pagamentos registrados não podem ser excluídos; encerre a vigência para preservar o histórico.` : 'Todas as competências, inclusive pagas, sairão do Financeiro. Para manter o histórico, edite o mês final ou desative o custo.',
+      description: liveMode
+        ? `Veículo ${plateText}. Custos com pagamentos registrados não podem ser excluídos; encerre a vigência para preservar o histórico.`
+        : 'Todas as competências, inclusive pagas, sairão do Financeiro. Para manter o histórico, edite o mês final ou desative o custo.',
       confirmLabel: 'Excluir custo fixo',
       action: () => {
         if (liveMode) return runLiveMutation('delete', `/custos-fixos/${c.id}`, undefined, 'Custo fixo excluído.');
-        setCustosFixos(p => p.filter(x => x.id !== c.id));
-        setPagamentos(p => p.filter(x => !(x.origem === 'custoFixo' && x.origemId.startsWith(`${c.id}:`))));
+        setCustosFixos((p) => p.filter((x) => x.id !== c.id));
+        setPagamentos((p) => p.filter((x) => !(x.origem === 'custoFixo' && x.origemId.startsWith(`${c.id}:`))));
         showToast('Custo fixo excluído.');
       },
     });
   };
+
+  const maintCountBadge = activeMaint?.summary.totalRegistros ?? (!liveMode ? maintenances.length : null);
+  const finesCountBadge = activeFines?.summary.totalRegistros ?? (!liveMode ? fines.length : null);
+  const fixedCountBadge = activeFixed?.summary.totalRegistros ?? (!liveMode ? custosFixos.length : null);
 
   return (
     <div className="space-y-5">
@@ -177,7 +421,10 @@ export default function CustosMultasPage() {
             onClick={() => setExpenseSubTab('maintenances')}
           >
             <Wrench size={15} />
-            Manutenções ({maintenances.length}) <span className="ef-tab-extra">· {formatCurrency(totalMaintenanceCost)}</span>
+            Manutenções{maintCountBadge !== null ? ` (${formatNumber(maintCountBadge)})` : ''}
+            {activeMaint?.summary && (
+              <span className="ef-tab-extra"> · {formatCurrency(activeMaint.summary.valorTotalGeral)}</span>
+            )}
           </button>
           <button
             role="tab"
@@ -186,7 +433,10 @@ export default function CustosMultasPage() {
             onClick={() => setExpenseSubTab('fines')}
           >
             <FileWarning size={15} />
-            Multas ({fines.length}) <span className="ef-tab-extra">· {formatCurrency(totalFinesCost)}</span>
+            Multas{finesCountBadge !== null ? ` (${formatNumber(finesCountBadge)})` : ''}
+            {activeFines?.summary && (
+              <span className="ef-tab-extra"> · {formatCurrency(activeFines.summary.valorTotalGeral)}</span>
+            )}
           </button>
           <button
             role="tab"
@@ -195,63 +445,101 @@ export default function CustosMultasPage() {
             onClick={() => setExpenseSubTab('fixed')}
           >
             <Calendar size={15} />
-            Custos fixos ({custosFixos.length}) <span className="ef-tab-extra">· {formatCurrency(totalFixoMes)}/mês</span>
+            Custos fixos{fixedCountBadge !== null ? ` (${formatNumber(fixedCountBadge)})` : ''}
+            {activeFixed?.summary && (
+              <span className="ef-tab-extra"> · {formatCurrency(activeFixed.summary.totalMensalVigente)}/mês</span>
+            )}
           </button>
         </div>
         <div className="flex items-center gap-2 ef-expense-actions">
           {expenseSubTab === 'fixed' && canManageFixed && (
-            <Btn v="primary" icon={Plus} onClick={() => {setNewCostKey(crypto.randomUUID()); setFixedModal({ custo: null });}}>
+            <Btn
+              v="primary"
+              icon={Plus}
+              onClick={() => {
+                setNewCostKey(crypto.randomUUID());
+                setFixedModal({ custo: null });
+              }}
+            >
               Cadastrar custo fixo
             </Btn>
           )}
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2.5">
         {expenseSubTab === 'maintenances' ? (
           <>
             <PlateFilter id="plate-maint" value={maintPlate} onChange={setMaintPlate} plates={plates} />
-            <select
-              aria-label="Filtrar manutenções por categoria"
-              className="inp"
-              style={{ width: 'auto', minWidth: 200 }}
+            <AppSelect
+              compact
+              ariaLabel="Filtrar manutenções por categoria"
               value={maintCategory}
-              onChange={(e) => setMaintCategory(e.target.value)}
-            >
-              <option value="">Todas as categorias</option>
-              {maintCategoryOptions.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setMaintCategory(val)}
+              options={maintCategoryOptions}
+              searchable={maintCategoryOptions.length > 8}
+              searchPlaceholder="Buscar categoria..."
+            />
+            {(maintPlate.trim() || maintCategory) && (
+              <>
+                {activeMaint?.summary && (
+                  <span className="ef-t12_5" style={{ color: 'var(--mute)' }}>
+                    {formatNumber(activeMaint.summary.totalFiltrado)} de{' '}
+                    {formatNumber(activeMaint.summary.totalRegistros)} ·{' '}
+                    <b className="mono">{formatCurrency(activeMaint.summary.valorTotal)}</b>
+                  </span>
+                )}
+                <Btn
+                  sm
+                  onClick={() => {
+                    setMaintPlate('');
+                    setMaintCategory('');
+                  }}
+                >
+                  Limpar filtros
+                </Btn>
+              </>
+            )}
           </>
         ) : expenseSubTab === 'fines' ? (
-          <PlateFilter id="plate-fines" value={finePlate} onChange={setFinePlate} plates={plates} />
-        ) : (
-          <PlateFilter id="plate-fixed" value={fixedPlate} onChange={setFixedPlate} plates={plates} />
-        )}
-        {expenseSubTab !== 'fixed' &&
-          (expenseSubTab === 'maintenances' ? Boolean(maintPlate.trim() || maintCategory) : Boolean(finePlate.trim())) && (
           <>
-            <span className="ef-t13" style={{ color: 'var(--mute)' }}>
-              {expenseSubTab === 'maintenances'
-                ? `${visibleMaint.length} de ${maintenances.length} manutenções · ${formatCurrency(sum(visibleMaint))}`
-                : `${visibleFines.length} de ${fines.length} multas · ${formatCurrency(sum(visibleFines))}`}
-            </span>
-            <Btn
-              sm
-              onClick={() => {
-                if (expenseSubTab === 'maintenances') {
-                  setMaintPlate('');
-                  setMaintCategory('');
-                } else {
-                  setFinePlate('');
-                }
-              }}
-            >
-              Limpar filtro
-            </Btn>
+            <PlateFilter id="plate-fines" value={finePlate} onChange={setFinePlate} plates={plates} />
+            <AppSelect
+              compact
+              ariaLabel="Filtrar multas por situação"
+              value={fineStatus}
+              onChange={(val) => setFineStatus(val)}
+              options={FINE_STATUS_OPTIONS}
+            />
+            {(finePlate.trim() || fineStatus !== 'todos') && (
+              <>
+                {activeFines?.summary && (
+                  <span className="ef-t12_5" style={{ color: 'var(--mute)' }}>
+                    {formatNumber(activeFines.summary.totalFiltrado)} de{' '}
+                    {formatNumber(activeFines.summary.totalRegistros)} ·{' '}
+                    <b className="mono">{formatCurrency(activeFines.summary.valorTotal)}</b>
+                  </span>
+                )}
+                <Btn
+                  sm
+                  onClick={() => {
+                    setFinePlate('');
+                    setFineStatus('todos');
+                  }}
+                >
+                  Limpar filtros
+                </Btn>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <PlateFilter id="plate-fixed" value={fixedPlate} onChange={setFixedPlate} plates={plates} />
+            {fixedPlate.trim() && (
+              <Btn sm onClick={() => setFixedPlate('')}>
+                Limpar filtro
+              </Btn>
+            )}
           </>
         )}
       </div>
@@ -259,133 +547,211 @@ export default function CustosMultasPage() {
       <div className="card overflow-hidden ef-rise" key={expenseSubTab}>
         {expenseSubTab === 'fixed' ? (
           <>
-              <div className="px-5 py-4 flex flex-wrap items-center gap-2" style={{ borderBottom: '1px solid var(--line2)' }}>
+            {activeFixed?.summary && (
+              <div
+                className="px-5 py-3.5 flex flex-wrap items-center gap-2"
+                style={{ borderBottom: '1px solid var(--line2)' }}
+              >
                 <span className="ef-t13 font-semibold mr-1">Fixo mensal por veículo:</span>
-                {porVeiculo.length === 0 ? (
-                  <span className="ef-t13" style={{ color: 'var(--mute)' }}>nenhum custo vigente neste mês</span>
+                {activeFixed.summary.porVeiculo.length === 0 ? (
+                  <span className="ef-t13" style={{ color: 'var(--mute)' }}>
+                    nenhum custo vigente neste mês
+                  </span>
                 ) : (
-                  porVeiculo.map(({ v, total }) => (
-                    <Chip key={v.id} tone="blue">
-                      <span className="mono">{v.placa}</span> · {formatCurrency(total)}/mês
+                  activeFixed.summary.porVeiculo.map((item) => (
+                    <Chip key={item.veiculoId} tone="blue">
+                      <span className="mono">{item.placa}</span> · {formatCurrency(item.total)}/mês
                     </Chip>
                   ))
                 )}
                 <span className="ef-t12_5 ml-auto" style={{ color: 'var(--mute)' }}>
-                  Total do mês: <b className="mono">{formatCurrency(totalFixoMes)}</b> · lançado automaticamente no Financeiro
+                  Total do mês: <b className="mono">{formatCurrency(activeFixed.summary.totalMensalVigente)}</b> ·
+                  lançado automaticamente no Financeiro
                 </span>
               </div>
-              {visibleFixed.length === 0 ? (
-                <Empty
-                  icon={Calendar}
-                  title={custosFixos.length === 0 ? 'Nenhum custo fixo lançado' : 'Nenhum custo fixo para esta placa'}
-                  text={
-                    custosFixos.length === 0
-                      ? 'Lance seguro, IPVA, rastreador, financiamento… Cada mês entra sozinho no Financeiro.'
-                      : 'Ajuste ou limpe o filtro de placa.'
-                  }
-                />
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="tbl">
-                    <thead>
-                      <tr>
-                        <th>Veículo</th>
-                        <th>Custo</th>
-                        <th className="ef-tr">Valor mensal</th>
-                        <th className="ef-tc">Vencimento</th>
-                        <th>Vigência</th>
-                        <th className="ef-tc">Situação</th>
-                        <th className="ef-tc">Mês atual (Financeiro)</th>
-                        {canManageFixed && <th className="ef-tr">Ações</th>}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibleFixed.map((c) => {
-                        const veh = vehicles.find((v) => v.id === c.veiculoId);
-                        const sit = situacaoDoCusto(c, mesAtual);
-                        const fin = statusFinanceiro(c);
-                        return (
-                          <tr key={c.id}>
-                            <td>{veh ? <Plate v={veh} /> : 'N/A'}</td>
-                            <td>
-                              <div className="font-semibold">{c.descricao}</div>
-                              <div className="ef-t12" style={{ color: 'var(--mute)' }}>{c.categoria}{c.obs ? ` · ${c.obs}` : ''}</div>
-                            </td>
-                            <td className="mono text-right font-bold whitespace-nowrap">{formatCurrency(c.valorMensal)}</td>
-                            <td className="mono text-center">dia {c.diaVencimento}</td>
-                            <td className="mono whitespace-nowrap ef-t13">
-                              {c.inicio.split('-').reverse().join('/')} → {c.fim ? c.fim.split('-').reverse().join('/') : 'sem fim'}
-                            </td>
-                            <td className="text-center">
-                              <Chip tone={sit === 'Ativo' ? 'teal' : sit === 'Futuro' ? 'blue' : 'gray'}>{sit}</Chip>
-                            </td>
-                            <td className="text-center">
-                              {fin ? <Chip tone={fin.tone}>{fin.label} · {fin.venc.split('-').reverse().slice(0, 2).join('/')}</Chip> : <span style={{ color: 'var(--mute)' }}>—</span>}
-                            </td>
-                            {canManageFixed && (
-                              <td className="text-right whitespace-nowrap ef-sx15">
-                                <Btn sm onClick={() => {setNewCostKey(''); setFixedModal({ custo: c });}}>Editar</Btn>
-                                <Btn sm className="ef-del" onClick={() => deleteFixed(c)}>Excluir</Btn>
-                              </td>
+            )}
+
+            {liveMode && fixedQuery.error ? (
+              <div className="p-6 flex items-center justify-between gap-3 flex-wrap" role="alert">
+                <span className="ef-t13 flex items-center gap-2">
+                  <AlertTriangle size={16} style={{ color: 'var(--red)' }} />
+                  {fixedQuery.error}
+                </span>
+                <Btn sm icon={RefreshCw} onClick={() => void fixedQuery.refetch(true)}>
+                  Tentar novamente
+                </Btn>
+              </div>
+            ) : liveMode && fixedQuery.isLoading && !activeFixed ? (
+              <div className="p-8 text-center ef-t13" style={{ color: 'var(--mute)' }}>
+                Carregando custos fixos…
+              </div>
+            ) : !activeFixed || activeFixed.items.length === 0 ? (
+              <Empty
+                icon={Calendar}
+                title={fixedPlate.trim() ? 'Nenhum custo fixo para esta placa' : 'Nenhum custo fixo lançado'}
+                text={
+                  fixedPlate.trim()
+                    ? 'Ajuste ou limpe o filtro de placa.'
+                    : 'Lance seguro, IPVA, rastreador, financiamento… Cada mês entra sozinho no Financeiro.'
+                }
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="tbl ef-compact">
+                  <thead>
+                    <tr>
+                      <th>Veículo</th>
+                      <th>Custo</th>
+                      <th className="ef-tr">Valor mensal</th>
+                      <th className="ef-tc">Vencimento</th>
+                      <th>Vigência</th>
+                      <th className="ef-tc">Situação</th>
+                      <th className="ef-tc">Mês atual (Financeiro)</th>
+                      {canManageFixed && <th className="ef-tr">Ações</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeFixed.items.map((c) => {
+                      const sit = situacaoDoCusto(c, mesAtual);
+                      const fin = c.statusFinanceiroMes;
+                      return (
+                        <tr key={c.id}>
+                          <td className="ef-cell-plate">
+                            {c.veiculoPlaca ? <Plate code={c.veiculoPlaca} uf={c.veiculoUf} /> : 'N/A'}
+                          </td>
+                          <td>
+                            <div className="font-semibold ef-cell-truncate" title={c.descricao}>
+                              {c.descricao}
+                            </div>
+                            <div className="ef-t12 ef-cell-truncate" style={{ color: 'var(--mute)' }}>
+                              {c.categoria}
+                              {c.obs ? ` · ${c.obs}` : ''}
+                            </div>
+                          </td>
+                          <td className="mono text-right font-bold whitespace-nowrap">{formatCurrency(c.valorMensal)}</td>
+                          <td className="mono text-center whitespace-nowrap">dia {c.diaVencimento}</td>
+                          <td className="mono whitespace-nowrap ef-t12_5">
+                            {c.inicio.split('-').reverse().join('/')} → {c.fim ? c.fim.split('-').reverse().join('/') : 'sem fim'}
+                          </td>
+                          <td className="text-center whitespace-nowrap">
+                            <Chip tone={sit === 'Ativo' ? 'teal' : sit === 'Futuro' ? 'blue' : 'gray'}>{sit}</Chip>
+                          </td>
+                          <td className="text-center whitespace-nowrap">
+                            {fin ? (
+                              <Chip tone={fin.tone}>
+                                {fin.label} · {fin.venc.split('-').reverse().slice(0, 2).join('/')}
+                              </Chip>
+                            ) : (
+                              <span style={{ color: 'var(--mute)' }}>—</span>
                             )}
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </>
-        ) : expenseSubTab === 'maintenances' ? (
-          visibleMaint.length === 0 ? (
-            <Empty
-              icon={Wrench}
-              title={
-                maintenances.length === 0
-                  ? 'Nenhuma manutenção lançada'
-                  : 'Nenhuma manutenção encontrada com os filtros atuais'
-              }
-              text={
-                maintenances.length === 0
-                  ? 'Registre a primeira ordem de serviço da frota.'
-                  : 'Ajuste ou limpe o filtro de placa/categoria para ver os demais registros.'
-              }
+                          </td>
+                          {canManageFixed && (
+                            <td className="text-right whitespace-nowrap">
+                              <RowActionsMenu
+                                label={`Ações do custo fixo ${c.descricao}`}
+                                actions={[
+                                  {
+                                    label: 'Editar custo fixo',
+                                    icon: Pencil,
+                                    onClick: () => {
+                                      setNewCostKey('');
+                                      setFixedModal({ custo: c });
+                                    },
+                                  },
+                                  {
+                                    label: 'Excluir custo fixo',
+                                    icon: Trash2,
+                                    danger: true,
+                                    onClick: () => deleteFixed(c),
+                                  },
+                                ]}
+                              />
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <Pagination
+              page={activeFixed?.pagination.page ?? fixedPage}
+              pageSize={activeFixed?.pagination.pageSize ?? fixedPageSize}
+              totalItems={activeFixed?.pagination.totalItems ?? 0}
+              totalPages={activeFixed?.pagination.totalPages ?? 1}
+              onPageChange={setFixedPage}
+              onPageSizeChange={(next) => {
+                setFixedPageSize(next);
+                setFixedPage(1);
+              }}
+              isLoading={liveMode && fixedQuery.isFetching}
+              itemLabel="custo fixo"
+              itemLabelPlural="custos fixos"
             />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="tbl">
-                <thead>
-                  <tr>
-                    <th>O.S. / data</th>
-                    <th>Veículo</th>
-                    <th>Tipo</th>
-                    <th className="ef-tr">KM</th>
-                    <th>Descrição</th>
-                    <th>Oficina</th>
-                    <th className="ef-tr">Valor</th>
-                    {canManageMaint && <th className="ef-tr">Ações</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleMaint.map((m) => {
-                    const veh = vehicles.find((v) => v.id === m.veiculoId);
-                    return (
+          </>
+        ) : expenseSubTab === 'maintenances' ? (
+          <>
+            {liveMode && maintQuery.error ? (
+              <div className="p-6 flex items-center justify-between gap-3 flex-wrap" role="alert">
+                <span className="ef-t13 flex items-center gap-2">
+                  <AlertTriangle size={16} style={{ color: 'var(--red)' }} />
+                  {maintQuery.error}
+                </span>
+                <Btn sm icon={RefreshCw} onClick={() => void maintQuery.refetch(true)}>
+                  Tentar novamente
+                </Btn>
+              </div>
+            ) : liveMode && maintQuery.isLoading && !activeMaint ? (
+              <div className="p-8 text-center ef-t13" style={{ color: 'var(--mute)' }}>
+                Carregando manutenções…
+              </div>
+            ) : !activeMaint || activeMaint.items.length === 0 ? (
+              <Empty
+                icon={Wrench}
+                title={
+                  maintPlate.trim() || maintCategory
+                    ? 'Nenhuma manutenção encontrada com os filtros atuais'
+                    : 'Nenhuma manutenção lançada'
+                }
+                text={
+                  maintPlate.trim() || maintCategory
+                    ? 'Ajuste ou limpe o filtro de placa/categoria para ver os demais registros.'
+                    : 'Registre a primeira ordem de serviço da frota.'
+                }
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="tbl ef-compact">
+                  <thead>
+                    <tr>
+                      <th>O.S. / data</th>
+                      <th>Veículo</th>
+                      <th>Tipo / categoria</th>
+                      <th className="ef-tr">KM</th>
+                      <th>Descrição</th>
+                      <th>Oficina</th>
+                      <th className="ef-tr">Valor</th>
+                      {canManageMaint && <th className="ef-tr">Ações</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeMaint.items.map((m) => (
                       <tr key={m.id}>
-                        <td>
-                          <div className="mono font-bold">{m.osNumero}</div>
-                          <div className="ef-t12" style={{ color: 'var(--mute)' }}>
-                            {m.data}
+                        <td className="whitespace-nowrap">
+                          <div className="mono font-bold">{m.osNumero || '—'}</div>
+                          <div className="ef-t12 mono" style={{ color: 'var(--mute)' }}>
+                            {formatDateBR(m.data)}
                           </div>
                         </td>
-                        <td>{veh ? <Plate v={veh} /> : 'N/A'}</td>
-                        <td>
+                        <td className="ef-cell-plate">
+                          {m.veiculoPlaca ? <Plate code={m.veiculoPlaca} uf={m.veiculoUf} /> : 'N/A'}
+                        </td>
+                        <td className="whitespace-nowrap">
                           <Chip
                             tone={
-                              m.tipo === 'Corretiva'
-                                ? 'red'
-                                : m.tipo === 'Preventiva'
-                                ? 'teal'
-                                : 'amber'
+                              m.tipo === 'Corretiva' ? 'red' : m.tipo === 'Preventiva' ? 'teal' : 'amber'
                             }
                           >
                             {m.tipo}
@@ -397,114 +763,250 @@ export default function CustosMultasPage() {
                             </div>
                           )}
                         </td>
-                        <td className="mono text-right">
-                          {m.km !== null && m.km !== undefined
-                            ? `${formatNumber(m.km)} km`
-                            : '—'}
+                        <td className="mono text-right whitespace-nowrap">
+                          {m.km !== null && m.km !== undefined ? `${formatNumber(m.km)} km` : '—'}
                         </td>
-                        <td style={{ maxWidth: 320 }}>{m.descricao}</td>
-                        <td style={{ color: 'var(--ink2)' }}>{m.fornecedor}</td>
-                        <td className="mono text-right font-bold">{formatCurrency(m.valor)}</td>
+                        <td>
+                          <span className="ef-cell-truncate-wide" title={m.descricao}>
+                            {m.descricao}
+                          </span>
+                        </td>
+                        <td style={{ color: 'var(--ink2)' }}>
+                          <span className="ef-cell-truncate" title={m.fornecedor || 'Não informado'}>
+                            {m.fornecedor || '—'}
+                          </span>
+                        </td>
+                        <td className="mono text-right font-bold whitespace-nowrap">{formatCurrency(m.valor)}</td>
                         {canManageMaint && (
-                          <td className="text-right whitespace-nowrap ef-sx15">
-                            <Btn sm onClick={() => startEditMaint(m)}>
-                              Editar
-                            </Btn>
-                            <Btn
-                              sm
-                              className="ef-del"
-                              onClick={() => handleDeleteMaintenance(m)}
-                            >
-                              Excluir
-                            </Btn>
+                          <td className="text-right whitespace-nowrap">
+                            <RowActionsMenu
+                              label={`Ações da manutenção ${m.osNumero || m.descricao}`}
+                              actions={[
+                                { label: 'Editar manutenção', icon: Pencil, onClick: () => startEditMaint(m) },
+                                {
+                                  label: 'Excluir manutenção',
+                                  icon: Trash2,
+                                  danger: true,
+                                  onClick: () => handleDeleteMaintenance(m),
+                                },
+                              ]}
+                            />
                           </td>
                         )}
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )
-        ) : visibleFines.length === 0 ? (
-          <Empty
-            icon={FileWarning}
-            title={fines.length === 0 ? 'Nenhuma multa lançada' : 'Nenhuma multa para esta placa'}
-            text={
-              fines.length === 0
-                ? 'As multas lançadas entram automaticamente nas despesas do veículo.'
-                : 'Ajuste ou limpe o filtro de placa para ver os demais registros.'
-            }
-          />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <Pagination
+              page={activeMaint?.pagination.page ?? maintPage}
+              pageSize={activeMaint?.pagination.pageSize ?? maintPageSize}
+              totalItems={activeMaint?.pagination.totalItems ?? 0}
+              totalPages={activeMaint?.pagination.totalPages ?? 1}
+              onPageChange={setMaintPage}
+              onPageSizeChange={(next) => {
+                setMaintPageSize(next);
+                setMaintPage(1);
+              }}
+              isLoading={liveMode && maintQuery.isFetching}
+              itemLabel="manutenção"
+              itemLabelPlural="manutenções"
+            />
+          </>
         ) : (
           <>
-          <div className="ef-desktop-fines">
-            <table className="tbl ef-fines-table ef-record-table">
-              <thead>
-                <tr>
-                  <th>Multa / data</th>
-                  <th>Veículo</th>
-                  <th>Infração</th>
-                  <th>Situação / valor</th>
-                  <th className="ef-tr">Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleFines.map((f) => {
-                  const veh = vehicles.find((v) => v.id === f.veiculoId);
-                  const nic = ehNic(f);
-                  const nics = nic ? [] : nicsDaMulta(fines, f.id);
-                  return (
-                    <tr key={f.id}>
-                      <td>
-                        <button className="ef-entity-link mono whitespace-nowrap" type="button" onClick={() => setDetailFineId(f.id)}>{f.codigo || 'Multa'}</button>
-                        <div className="ef-record-secondary">{f.data} · {f.pontos} pts</div>
-                      </td>
-                      <td>{veh ? <Plate v={veh} /> : 'N/A'}</td>
-                      <td>
-                        <span className="ef-record-description" title={f.motivo}>{nic && <Chip tone="red">NIC</Chip>} {f.motivo}</span>
-                        {nics.length > 0 && (
-                          <div className="ef-record-secondary">{nics.length} NIC vinculada{nics.length > 1 ? 's' : ''}</div>
-                        )}
-                      </td>
-                      <td>
-                        <Chip tone={getMultaStatusTone(f.status)}>{f.status}</Chip>
-                        <div className="ef-record-secondary mono" style={{ color: 'var(--red-ink)', fontWeight: 700 }}>{formatCurrency(f.valor)}</div>
-                      </td>
-                      <td className="ef-tr">
-                        <RowActionsMenu label={`Ações da multa ${f.codigo || f.id}`} actions={[
-                          { label: 'Ver detalhes', icon: Eye, onClick: () => setDetailFineId(f.id) },
-                          ...(canManageFines ? [
-                            { label: 'Editar multa', icon: Pencil, onClick: () => startEditFine(f) },
-                            { label: 'Excluir multa', icon: Trash2, danger: true, onClick: () => handleDeleteFine(f) },
-                          ] : []),
-                        ]} />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <div className="ef-mobile-fines">
-            {visibleFines.map(f => {
-              const veh = vehicles.find(v => v.id === f.veiculoId);
-              const nic = ehNic(f);
-              return <article key={f.id} className="ef-mobile-fine-card">
-                <div className="ef-mobile-fine-head"><div className="min-w-0"><button type="button" className="ef-entity-link mono" onClick={() => setDetailFineId(f.id)}>{f.codigo || 'Multa'}</button><small>{f.data} · {f.pontos} pontos</small></div><Chip tone={getMultaStatusTone(f.status)}>{f.status}</Chip></div>
-                <div className="ef-mobile-fine-vehicle">{veh ? <Plate v={veh} /> : 'Veículo não encontrado'}<span className="mono ef-t11">{f.ait || 'Sem AIT'}</span></div>
-                <p className="ef-mobile-fine-reason">{nic && <Chip tone="red">NIC</Chip>} {f.motivo}</p>
-                <div className="ef-mobile-fine-bottom"><div><small>Valor da multa</small><b className="mono">{formatCurrency(f.valor)}</b></div><div><small>Motorista</small><b>{f.identificado === false && !nic ? 'Não identificado' : f.motorista || 'Não informado'}</b></div></div>
-                <div className="ef-mobile-fine-actions"><span className="ef-t12" style={{ color: 'var(--mute)' }}>Toque no código para ver detalhes</span><RowActionsMenu label={`Ações da multa ${f.codigo || f.id}`} actions={[
-                  { label: 'Ver detalhes', icon: Eye, onClick: () => setDetailFineId(f.id) },
-                  ...(canManageFines ? [
-                    { label: 'Editar multa', icon: Pencil, onClick: () => startEditFine(f) },
-                    { label: 'Excluir multa', icon: Trash2, danger: true, onClick: () => handleDeleteFine(f) },
-                  ] : []),
-                ]}/></div>
-              </article>;
-            })}
-          </div>
+            {liveMode && finesQuery.error ? (
+              <div className="p-6 flex items-center justify-between gap-3 flex-wrap" role="alert">
+                <span className="ef-t13 flex items-center gap-2">
+                  <AlertTriangle size={16} style={{ color: 'var(--red)' }} />
+                  {finesQuery.error}
+                </span>
+                <Btn sm icon={RefreshCw} onClick={() => void finesQuery.refetch(true)}>
+                  Tentar novamente
+                </Btn>
+              </div>
+            ) : liveMode && finesQuery.isLoading && !activeFines ? (
+              <div className="p-8 text-center ef-t13" style={{ color: 'var(--mute)' }}>
+                Carregando multas…
+              </div>
+            ) : !activeFines || activeFines.items.length === 0 ? (
+              <Empty
+                icon={FileWarning}
+                title={
+                  finePlate.trim() || fineStatus !== 'todos'
+                    ? 'Nenhuma multa encontrada para este filtro'
+                    : 'Nenhuma multa lançada'
+                }
+                text={
+                  finePlate.trim() || fineStatus !== 'todos'
+                    ? 'Ajuste ou limpe os filtros para ver os demais registros.'
+                    : 'As multas lançadas entram automaticamente nas despesas do veículo.'
+                }
+              />
+            ) : (
+              <>
+                <div className="ef-desktop-fines overflow-x-auto">
+                  <table className="tbl ef-compact ef-fines-table ef-record-table">
+                    <thead>
+                      <tr>
+                        <th>Multa / data</th>
+                        <th>Veículo</th>
+                        <th>Infração</th>
+                        <th>Situação / valor</th>
+                        <th className="ef-tr">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeFines.items.map((f) => {
+                        const nic = ehNic(f);
+                        return (
+                          <tr key={f.id}>
+                            <td className="whitespace-nowrap">
+                              <button
+                                className="ef-entity-link mono whitespace-nowrap"
+                                type="button"
+                                onClick={() => setDetailFine(f)}
+                              >
+                                {f.codigo || 'Multa'}
+                              </button>
+                              <div className="ef-record-secondary mono">
+                                {formatDateBR(f.data)} · {f.pontos} pts
+                              </div>
+                            </td>
+                            <td className="ef-cell-plate">
+                              {f.veiculoPlaca ? <Plate code={f.veiculoPlaca} uf={f.veiculoUf} /> : 'N/A'}
+                            </td>
+                            <td>
+                              <span className="ef-record-description" title={f.motivo}>
+                                {nic && <Chip tone="red">NIC</Chip>} {f.motivo}
+                              </span>
+                              {f.nicsVinculadasCount > 0 && (
+                                <div className="ef-record-secondary">
+                                  {f.nicsVinculadasCount} NIC vinculada{f.nicsVinculadasCount > 1 ? 's' : ''}
+                                </div>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap">
+                              <Chip tone={getMultaStatusTone(f.status)}>{f.status}</Chip>
+                              <div
+                                className="ef-record-secondary mono"
+                                style={{ color: 'var(--red-ink)', fontWeight: 700 }}
+                              >
+                                {formatCurrency(f.valor)}
+                              </div>
+                            </td>
+                            <td className="ef-tr whitespace-nowrap">
+                              <RowActionsMenu
+                                label={`Ações da multa ${f.codigo || f.id}`}
+                                actions={[
+                                  { label: 'Ver detalhes', icon: Eye, onClick: () => setDetailFine(f) },
+                                  ...(canManageFines
+                                    ? [
+                                        { label: 'Editar multa', icon: Pencil, onClick: () => startEditFine(f) },
+                                        {
+                                          label: 'Excluir multa',
+                                          icon: Trash2,
+                                          danger: true,
+                                          onClick: () => handleDeleteFine(f),
+                                        },
+                                      ]
+                                    : []),
+                                ]}
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="ef-mobile-fines">
+                  {activeFines.items.map((f) => {
+                    const nic = ehNic(f);
+                    return (
+                      <article key={f.id} className="ef-mobile-fine-card">
+                        <div className="ef-mobile-fine-head">
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              className="ef-entity-link mono"
+                              onClick={() => setDetailFine(f)}
+                            >
+                              {f.codigo || 'Multa'}
+                            </button>
+                            <small>
+                              {formatDateBR(f.data)} · {f.pontos} pontos
+                            </small>
+                          </div>
+                          <Chip tone={getMultaStatusTone(f.status)}>{f.status}</Chip>
+                        </div>
+                        <div className="ef-mobile-fine-vehicle">
+                          {f.veiculoPlaca ? <Plate code={f.veiculoPlaca} uf={f.veiculoUf} /> : 'Veículo não encontrado'}
+                          <span className="mono ef-t11">{f.ait || 'Sem AIT'}</span>
+                        </div>
+                        <p className="ef-mobile-fine-reason">
+                          {nic && <Chip tone="red">NIC</Chip>} {f.motivo}
+                        </p>
+                        <div className="ef-mobile-fine-bottom">
+                          <div>
+                            <small>Valor da multa</small>
+                            <b className="mono">{formatCurrency(f.valor)}</b>
+                          </div>
+                          <div>
+                            <small>Motorista</small>
+                            <b>
+                              {f.identificado === false && !nic
+                                ? 'Não identificado'
+                                : f.motorista || 'Não informado'}
+                            </b>
+                          </div>
+                        </div>
+                        <div className="ef-mobile-fine-actions">
+                          <span className="ef-t12" style={{ color: 'var(--mute)' }}>
+                            Toque no código para ver detalhes
+                          </span>
+                          <RowActionsMenu
+                            label={`Ações da multa ${f.codigo || f.id}`}
+                            actions={[
+                              { label: 'Ver detalhes', icon: Eye, onClick: () => setDetailFine(f) },
+                              ...(canManageFines
+                                ? [
+                                    { label: 'Editar multa', icon: Pencil, onClick: () => startEditFine(f) },
+                                    {
+                                      label: 'Excluir multa',
+                                      icon: Trash2,
+                                      danger: true,
+                                      onClick: () => handleDeleteFine(f),
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          />
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            <Pagination
+              page={activeFines?.pagination.page ?? finePage}
+              pageSize={activeFines?.pagination.pageSize ?? finePageSize}
+              totalItems={activeFines?.pagination.totalItems ?? 0}
+              totalPages={activeFines?.pagination.totalPages ?? 1}
+              onPageChange={setFinePage}
+              onPageSizeChange={(next) => {
+                setFinePageSize(next);
+                setFinePage(1);
+              }}
+              isLoading={liveMode && finesQuery.isFetching}
+              itemLabel="multa"
+              itemLabelPlural="multas"
+            />
           </>
         )}
       </div>
@@ -513,7 +1015,9 @@ export default function CustosMultasPage() {
         <CustoFixoModal
           vehicles={vehicles}
           custo={fixedModal.custo}
-          defaultVeiculoId={fixedPlate ? vehicles.find((v) => normPlaca(v.placa) === normPlaca(fixedPlate))?.id : undefined}
+          defaultVeiculoId={
+            fixedPlate ? vehicles.find((v) => normPlaca(v.placa) === normPlaca(fixedPlate))?.id : undefined
+          }
           onSave={saveFixed}
           onClose={() => setFixedModal(null)}
           onError={(m) => showToast(m, 'error')}
@@ -525,8 +1029,11 @@ export default function CustosMultasPage() {
           fine={detailFine}
           fines={fines}
           plate={plateOf(detailFine.veiculoId)}
-          onClose={() => setDetailFineId(null)}
-          onOpen={(id) => setDetailFineId(id)}
+          onClose={() => setDetailFine(null)}
+          onOpen={(id) => {
+            const target = fines.find((x) => x.id === id) || null;
+            if (target) setDetailFine(target);
+          }}
           liveMode={liveMode}
         />
       )}
@@ -557,7 +1064,7 @@ function FineDetailModal({
     ['Tipo de lançamento', nic ? <Chip tone="red">NIC</Chip> : <Chip tone="gray">Multa</Chip>],
     ['AIT', <span key="a" className="mono">{fine.ait}</span>],
     ['Placa', <span key="p" className="mono">{plate || 'N/A'}</span>],
-    ['Data', fine.data],
+    ['Data', formatDateBR(fine.data)],
     ['Infração', fine.motivo],
     ['Motorista', fine.identificado === false && !nic ? 'Não identificado' : fine.motorista],
     ['Status', <Chip key="s" tone={getMultaStatusTone(fine.status)}>{fine.status}</Chip>],
@@ -586,7 +1093,7 @@ function FineDetailModal({
                   <span className="mono font-bold">{original.codigo}</span>{' '}
                   <span className="mono ef-t12_5">{original.ait}</span>
                   <div className="ef-t12_5 truncate" style={{ color: 'var(--mute)' }}>
-                    {original.data} · {original.motivo}
+                    {formatDateBR(original.data)} · {original.motivo}
                   </div>
                 </div>
                 <Btn sm onClick={() => onOpen(original.id)}>
@@ -621,7 +1128,7 @@ function FineDetailModal({
                     <span className="mono font-bold">{n.codigo}</span>{' '}
                     <Chip tone={getMultaStatusTone(n.status)}>{n.status}</Chip>
                     <div className="ef-t12_5" style={{ color: 'var(--mute)' }}>
-                      {n.data} · {n.motivo}
+                      {formatDateBR(n.data)} · {n.motivo}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">

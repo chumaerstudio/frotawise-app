@@ -141,3 +141,25 @@ test('Configuração aponta para a API HTTPS do Render, com BFF same-origin',()=
  assert.match(env,/NEXT_PUBLIC_BFF_BASE_PATH=\/api/);
  assert.doesNotMatch(env,/JWT_SECRET|postgresql/);
 });
+test('Contrato escalabilidade: endpoints paginados, shell bootstrap e montagem em lote de pneus existem no OpenAPI',()=>{
+ for(const [m,p] of [
+  ['get','/bootstrap/shell'],
+  ['get','/veiculos/paginado'],
+  ['get','/veiculos/{item_id}/historico'],
+  ['get','/pneus/paginado'],
+  ['get','/pneus/chassi/{veiculo_id}'],
+  ['post','/pneus/montagem-lote'],
+  ['get','/abastecimentos/paginado'],
+  ['get','/viagens/paginado'],
+  ['get','/manutencoes/paginado'],
+  ['get','/multas/paginado'],
+  ['get','/custos-fixos/paginado'],
+  ['get','/financeiro/lancamentos'],
+  ['get','/financeiro/viagens'],
+  ['get','/usuarios/paginado'],
+ ]){
+  assert.ok(backend(m,p),`${m.toUpperCase()} /v1${p} não encontrado`);
+ }
+ const batchSchema = spec.components.schemas.PneuMontagemLoteIn;
+ assert.ok(batchSchema && batchSchema.properties.veiculoId && batchSchema.properties.operacoes);
+});

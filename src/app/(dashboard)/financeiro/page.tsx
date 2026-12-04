@@ -5,20 +5,23 @@ import { httpClient } from '@/lib/http/client';
 import { accountPayload, api39Error, createAccount, planPayload, savePlan } from '@/services/operacional39Service';
 import {
   AlertTriangle,
-  Bell,
   Calendar,
   CheckCircle2,
   ChevronRight,
   Disc,
   DollarSign,
-  Fuel,
   Eye,
+  Fuel,
   Pencil,
   Plus,
+  RefreshCw,
+  Search,
   Trash2,
+  TrendingUp,
   Undo2,
   Wallet,
   Wrench,
+  X,
 } from 'lucide-react';
 import { useEstoquePneus } from '@/hooks/useFrotaWiseStore';
 import { useAuth } from '@/hooks/useAuth';
@@ -34,9 +37,9 @@ import {
   localToday,
   splitInstallments,
   TIPOS_FINANCEIRO,
-  type ItemFinanceiro,
 } from '@/services/financeiroLocal';
 import {
+  AppSelect,
   Btn,
   Chip,
   Empty,
@@ -45,6 +48,8 @@ import {
   FormErrorBanner,
   Kpi,
   Modal,
+  Pagination,
+  Plate,
   SectionHead,
 } from '@/components/ui';
 import { useFormValidation } from '@/hooks/useFormValidation';
@@ -57,6 +62,18 @@ import {
 import type { ContaPagar, PagamentoPlano, TipoFinanceiro } from '@/types/frotawise';
 import { totalItensViagem, totalDespesasViagem } from '@/services/viagensService';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
+import { useCachedQuery } from '@/hooks/useCachedQuery';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { CACHE_TTL_MS } from '@/lib/queryCache';
+import {
+  fetchFinanceiroLancamentos,
+  fetchFinanceiroViagens,
+  type FinanceiroResumoCategoria,
+  type FinanceiroViagemItem,
+  type LancamentoFinanceiroItem,
+} from '@/services/paginatedApi';
+
+type FinSituacao = 'a_vencer' | 'vencidos' | 'pagos' | 'todos';
 
 const TONE: Record<TipoFinanceiro, 'teal' | 'blue' | 'red' | 'amber' | 'gray'> = {
   Abastecimento: 'teal',
@@ -94,6 +111,14 @@ const monthLabel = (ym: string) => {
   return `${monthName.charAt(0).toUpperCase()}${monthName.slice(1)} / ${year}`;
 };
 
+type FinRow = LancamentoFinanceiroItem;
+
+interface DeletingContaSummary {
+  id: string;
+  descricao: string;
+  valor: number;
+}
+
 export default function FinanceiroPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -111,26 +136,59 @@ export default function FinanceiroPage() {
     setContas,
     custosFixos,
     showToast,
-    liveMode, runLiveMutation, refreshLiveData,
+    liveMode,
+    runLiveMutation,
+    invalidateCacheDomains,
   } = useEstoquePneus();
 
   const { capabilities } = useAuth();
   const canWriteFinance = !liveMode || capabilities.canManageFinance;
 
+  // Filtros e paginação do Nível 2 (Operação)
   const [periodo, setPeriodo] = useState('todos');
-  const [abaAvisos, setAbaAvisos] = useState<'vencidos' | 'pagos'>('vencidos');
-  const [expandirAvisos, setExpandirAvisos] = useState(false);
-  const [payEdit, setPayEdit] = useState<Pick<ItemFinanceiro, 'origem' | 'origemId' | 'tipo' | 'descricao' | 'total'> | null>(null);
-  const [payForm, setPayForm] = useState({ forma: 'avista' as 'avista' | 'parcelado', meioPagamento: 'Boleto', parcelas: '2', vencimento: '' });
+  const [situacao, setSituacao] = useState<FinSituacao>('a_vencer');
+  const [categoriaFiltro, setCategoriaFiltro] = useState('todos');
+  const [busca, setBusca] = useState('');
+  const debouncedBusca = useDebouncedValue(busca, 250);
+  const [proximosDias, setProximosDias] = useState<number | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+
+  // Paginação do Nível 3 (Resultado por viagem)
+  const [tripsPage, setTripsPage] = useState(1);
+  const [tripsPageSize, setTripsPageSize] = useState(15);
+
+  // Modais e estados operacionais
+  const [payEdit, setPayEdit] = useState<
+    Pick<FinRow, 'origem' | 'origemId' | 'tipo' | 'descricao' | 'total' | 'pagas'> | null
+  >(null);
+  const [payForm, setPayForm] = useState({
+    forma: 'avista' as 'avista' | 'parcelado',
+    meioPagamento: 'Boleto',
+    parcelas: '2',
+    vencimento: '',
+  });
   const [contaAberta, setContaAberta] = useState(false);
   const [editingContaId, setEditingContaId] = useState<string | null>(null);
   const [contaForm, setContaForm] = useState(EMPTY_CONTA());
   const [contaCreateKey, setContaCreateKey] = useState('');
   const [savingConta, setSavingConta] = useState(false);
-  const [deletingConta, setDeletingConta] = useState<ContaPagar | null>(null);
-  const [confirmPayment, setConfirmPayment] = useState<ItemFinanceiro | null>(null);
-  const [detailPayment, setDetailPayment] = useState<ItemFinanceiro | null>(null);
+  const [deletingConta, setDeletingConta] = useState<DeletingContaSummary | null>(null);
+  const [confirmPayment, setConfirmPayment] = useState<FinRow | null>(null);
+  const [detailPayment, setDetailPayment] = useState<FinRow | null>(null);
   const handledPayment = useRef('');
+  const workspaceRef = useRef<HTMLDivElement>(null);
+
+  const paymentKey = searchParams.get('pagamento') || '';
+
+  // Reset de página quando filtros mudam
+  useEffect(() => {
+    setPage(1);
+  }, [periodo, situacao, categoriaFiltro, debouncedBusca, proximosDias, pageSize]);
+
+  useEffect(() => {
+    setTripsPage(1);
+  }, [periodo, tripsPageSize]);
 
   const payEditValidation = useFormValidation<typeof payForm>(
     (draft) => {
@@ -193,25 +251,292 @@ export default function FinanceiroPage() {
     contaValidation.resetValidation();
   };
 
-  const finItems = useMemo(
-    () => buildPayables({ fuelings, maintenances, fines, tires, vehicles, pagamentos, contas, custosFixos }),
-    [fuelings, maintenances, fines, tires, vehicles, pagamentos, contas, custosFixos]
+  // Consultas paginadas no backend (modo API)
+  const ledgerParams = useMemo(
+    () => ({
+      periodo,
+      situacao,
+      tipo: categoriaFiltro !== 'todos' ? categoriaFiltro : undefined,
+      q: debouncedBusca.trim() || undefined,
+      proximosDias: situacao === 'a_vencer' && proximosDias !== null ? proximosDias : undefined,
+      focusKey: paymentKey && paymentKey !== handledPayment.current ? paymentKey : undefined,
+      page,
+      pageSize,
+    }),
+    [periodo, situacao, categoriaFiltro, debouncedBusca, proximosDias, paymentKey, page, pageSize]
   );
 
-  // A prioridade da tela inicial aponta para uma parcela exata, não só para a aba.
-  const paymentKey = searchParams.get('pagamento');
+  const ledgerQuery = useCachedQuery({
+    resource: 'financeiro:lancamentos',
+    params: ledgerParams,
+    domains: ['finance', 'fixedCosts', 'fuelings', 'maintenances', 'fines', 'tires', 'trips'],
+    staleTimeMs: CACHE_TTL_MS.financial,
+    enabled: liveMode,
+    // Crítico para integridade: ao trocar período, nunca exibir totais do período anterior.
+    keepPreviousData: false,
+    fetcher: (signal) => fetchFinanceiroLancamentos(ledgerParams, signal),
+    errorFallback: 'Não foi possível carregar os lançamentos financeiros.',
+  });
+
+  const tripsParams = useMemo(
+    () => ({ periodo, page: tripsPage, pageSize: tripsPageSize }),
+    [periodo, tripsPage, tripsPageSize]
+  );
+
+  const tripsQuery = useCachedQuery({
+    resource: 'financeiro:viagens',
+    params: tripsParams,
+    domains: ['trips', 'finance', 'fuelings'],
+    staleTimeMs: CACHE_TTL_MS.financial,
+    enabled: liveMode,
+    keepPreviousData: false,
+    fetcher: (signal) => fetchFinanceiroViagens(tripsParams, signal),
+    errorFallback: 'Não foi possível carregar o faturamento das viagens.',
+  });
+
+  // Fallback local (modo DEMO) com rigorosa paridade de regras e paginação
+  const hoje = localToday();
+  const demoComputed = useMemo(() => {
+    if (liveMode) return null;
+    const finItems = buildPayables({
+      fuelings,
+      maintenances,
+      fines,
+      tires,
+      vehicles,
+      pagamentos,
+      contas,
+      custosFixos,
+    });
+    const planMap = new Map(pagamentos.map((p) => [`${p.origem}:${p.origemId}`, p]));
+    const enriched: FinRow[] = finItems.map((it) => {
+      const plan = planMap.get(`${it.origem}:${it.origemId}`);
+      return {
+        ...it,
+        meioPagamento: plan?.meioPagamento || 'Boleto',
+        hasPlan: !!plan,
+        pagas: plan?.pagas || {},
+      };
+    });
+
+    const isYM = (ym: string) => /^\d{4}-\d{2}$/.test(ym);
+    const periodosDisponiveis = [
+      ...new Set([
+        hoje.slice(0, 7),
+        ...enriched.map((item) => String(item.vencimento || '').slice(0, 7)).filter(isYM),
+        ...enriched.filter((item) => item.pagoEm).map((item) => String(item.pagoEm || '').slice(0, 7)).filter(isYM),
+        ...trips.flatMap((trip) => trip.despesas.filter((d) => d.origem === 'manual').map((d) => d.data.slice(0, 7))).filter(isYM),
+        ...trips.map((trip) => String(trip.data || '').slice(0, 7)).filter(isYM),
+      ]),
+    ]
+      .sort()
+      .reverse();
+
+    const noPeriodo = (iso: string) => periodo === 'todos' || String(iso).slice(0, 7) === periodo;
+    const itens = enriched.filter((item) => (item.pagoEm ? noPeriodo(item.pagoEm) : noPeriodo(item.vencimento)));
+    const ordenar = (a: FinRow, b: FinRow) =>
+      a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : a.tipo.localeCompare(b.tipo);
+
+    const aVencer = itens.filter((item) => !item.pagoEm && item.vencimento >= hoje).sort(ordenar);
+    const venceHoje = aVencer.filter((item) => item.vencimento === hoje);
+    const proximos7 = aVencer.filter((item) => daysBetween(hoje, item.vencimento) <= 7);
+    const vencidos = itens.filter((item) => !item.pagoEm && item.vencimento < hoje).sort(ordenar);
+    const pagos = itens
+      .filter((item) => item.pagoEm)
+      .sort((a, b) =>
+        (a.pagoEm as string) < (b.pagoEm as string) ? 1 : (a.pagoEm as string) > (b.pagoEm as string) ? -1 : b.valor - a.valor
+      );
+    const todos = [...itens].sort((a, b) => {
+      const rank = (x: FinRow) => (!x.pagoEm && x.vencimento < hoje ? 0 : !x.pagoEm ? 1 : 2);
+      const dr = rank(a) - rank(b);
+      if (dr !== 0) return dr;
+      return ordenar(a, b);
+    });
+
+    const soma = (list: FinRow[]) => list.reduce((sum, item) => sum + item.valor, 0);
+    const vehMap = new Map(vehicles.map((v) => [v.id, v]));
+    const viagensPeriodo = trips
+      .filter((trip) => noPeriodo(trip.data))
+      .sort((a, b) => b.data.localeCompare(a.data) || b.numero - a.numero);
+
+    const faturamentoViagens = viagensPeriodo.reduce((sum, trip) => sum + totalItensViagem(trip), 0);
+    const despesasManuaisViagens = trips.reduce(
+      (sum, trip) =>
+        sum +
+        trip.despesas
+          .filter((expense) => expense.origem === 'manual' && noPeriodo(expense.data))
+          .reduce((partial, expense) => partial + (Number(expense.valor) || 0), 0),
+      0
+    );
+    const despesasFinanceiras = soma(itens) + despesasManuaisViagens;
+    const resultadoFinanceiro = faturamentoViagens - despesasFinanceiras;
+
+    const resumoPorCategoria: FinanceiroResumoCategoria[] = TIPOS_FINANCEIRO.map((tipo) => {
+      const lista = itens.filter((item) => item.tipo === tipo);
+      const av = lista.filter((item) => !item.pagoEm && item.vencimento >= hoje);
+      const vc = lista.filter((item) => !item.pagoEm && item.vencimento < hoje);
+      const pg = lista.filter((item) => !!item.pagoEm);
+      return { tipo, aVencer: soma(av), vencido: soma(vc), pago: soma(pg), total: soma(lista), qtd: lista.length };
+    }).filter((row) => (row.tipo !== 'Outros' && row.tipo !== 'Custo Fixo') || row.qtd > 0);
+
+    const bucket = { a_vencer: aVencer, vencidos, pagos, todos }[situacao];
+    let filtered = bucket;
+    if (situacao === 'a_vencer' && proximosDias !== null) {
+      filtered = filtered.filter((item) => {
+        const d = daysBetween(hoje, item.vencimento);
+        return d >= 0 && d <= proximosDias;
+      });
+    }
+    if (categoriaFiltro !== 'todos') {
+      filtered = filtered.filter((item) => item.tipo === categoriaFiltro);
+    }
+    const needle = debouncedBusca
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    if (needle) {
+      filtered = filtered.filter((item) =>
+        `${item.descricao} ${item.sub} ${item.tipo}`
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .includes(needle)
+      );
+    }
+
+    const totalItems = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const pageItems = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+    const tripRows: FinanceiroViagemItem[] = viagensPeriodo.map((trip) => {
+      const receita = totalItensViagem(trip);
+      const despesas = totalDespesasViagem(trip);
+      const v = vehMap.get(trip.veiculoId);
+      return {
+        id: trip.id,
+        numero: trip.numero,
+        data: trip.data,
+        veiculoId: trip.veiculoId,
+        placa: v?.placa || '',
+        uf: v?.uf || 'BR',
+        origem: trip.origem || '',
+        destino: trip.destino || '',
+        faturamento: receita,
+        despesas,
+        saldo: receita - despesas,
+        emAndamento: trip.kmFinal == null,
+      };
+    });
+    const tripTotalPages = Math.max(1, Math.ceil(tripRows.length / tripsPageSize));
+    const safeTripsPage = Math.min(tripsPage, tripTotalPages);
+    const tripPageItems = tripRows.slice((safeTripsPage - 1) * tripsPageSize, safeTripsPage * tripsPageSize);
+
+    return {
+      allItems: enriched,
+      items: pageItems,
+      pagination: {
+        page: safePage,
+        pageSize,
+        totalItems,
+        totalPages,
+        hasNext: safePage < totalPages,
+        hasPrev: safePage > 1,
+      },
+      summary: {
+        periodo,
+        periodosDisponiveis,
+        totalAPagar: soma(aVencer) + soma(vencidos),
+        totalAVencer: soma(aVencer),
+        totalVencido: soma(vencidos),
+        totalPago: soma(pagos),
+        totalLancamentos: itens.length,
+        qtdAVencer: aVencer.length,
+        qtdVencidos: vencidos.length,
+        qtdPagos: pagos.length,
+        qtdVenceHoje: venceHoje.length,
+        totalVenceHoje: soma(venceHoje),
+        qtdProximos7Dias: proximos7.length,
+        totalProximos7Dias: soma(proximos7),
+        faturamentoViagens,
+        qtdViagensPeriodo: viagensPeriodo.length,
+        despesasManuaisViagens,
+        despesasFinanceiras,
+        resultadoFinanceiro,
+        valorFiltrado: soma(filtered),
+        resumoPorCategoria,
+      },
+      trips: {
+        items: tripPageItems,
+        pagination: {
+          page: safeTripsPage,
+          pageSize: tripsPageSize,
+          totalItems: tripRows.length,
+          totalPages: tripTotalPages,
+          hasNext: safeTripsPage < tripTotalPages,
+          hasPrev: safeTripsPage > 1,
+        },
+        summary: {
+          totalViagens: tripRows.length,
+          faturamentoTotal: faturamentoViagens,
+          despesasTotal: tripRows.reduce((s, r) => s + r.despesas, 0),
+          saldoTotal: tripRows.reduce((s, r) => s + r.saldo, 0),
+        },
+      },
+    };
+  }, [
+    liveMode,
+    fuelings,
+    maintenances,
+    fines,
+    tires,
+    vehicles,
+    pagamentos,
+    contas,
+    custosFixos,
+    trips,
+    hoje,
+    periodo,
+    situacao,
+    proximosDias,
+    categoriaFiltro,
+    debouncedBusca,
+    page,
+    pageSize,
+    tripsPage,
+    tripsPageSize,
+  ]);
+
+  const activeLedger = liveMode ? ledgerQuery.data : demoComputed;
+  const activeTrips = liveMode ? tripsQuery.data : demoComputed?.trips ?? null;
+  const summary = activeLedger?.summary ?? null;
+  const rows: FinRow[] = useMemo(() => activeLedger?.items ?? [], [activeLedger]);
+  const pagination = activeLedger?.pagination ?? {
+    page,
+    pageSize,
+    totalItems: 0,
+    totalPages: 1,
+    hasNext: false,
+    hasPrev: false,
+  };
+
+  // Deep link vindo da tela inicial: ?pagamento=<key>
   useEffect(() => {
     if (!paymentKey || paymentKey === handledPayment.current) return;
-    const item = finItems.find(record => record.key === paymentKey && !record.pagoEm);
-    if (!item) return;
+    const matched = liveMode
+      ? ledgerQuery.data?.focusItem ?? rows.find((r) => r.key === paymentKey)
+      : demoComputed?.allItems.find((record) => record.key === paymentKey && !record.pagoEm);
+    if (!matched || matched.pagoEm) return;
     handledPayment.current = paymentKey;
     setPeriodo('todos');
     if (canWriteFinance) {
-      setConfirmPayment(item);
+      setConfirmPayment(matched);
     } else {
-      setDetailPayment(item);
+      setDetailPayment(matched);
     }
-  }, [paymentKey, finItems, canWriteFinance]);
+  }, [paymentKey, liveMode, ledgerQuery.data, rows, demoComputed, canWriteFinance]);
+
   const closePayment = () => {
     setConfirmPayment(null);
     if (paymentKey) router.replace('/financeiro', { scroll: false });
@@ -241,25 +566,29 @@ export default function FinanceiroPage() {
     });
   };
 
-  const planOf = (item: Pick<ItemFinanceiro, 'origem' | 'origemId'>) =>
+  const planOf = (item: Pick<FinRow, 'origem' | 'origemId'>) =>
     pagamentos.find((p) => p.origem === item.origem && p.origemId === item.origemId);
 
-  const payItem = (item: ItemFinanceiro) => {
+  const payItem = (item: FinRow) => {
     const plan = planOf(item);
+    const currentPagas = item.pagas ?? plan?.pagas ?? {};
     if (liveMode) {
       const next = {
-        origem: item.origem, origemId: item.origemId,
-        forma: plan?.forma ?? item.forma, parcelas: plan?.parcelas ?? item.parcelas,
+        origem: item.origem,
+        origemId: item.origemId,
+        forma: plan?.forma ?? item.forma,
+        meioPagamento: plan?.meioPagamento ?? item.meioPagamento ?? 'Boleto',
+        parcelas: plan?.parcelas ?? item.parcelas,
         vencimento: plan?.vencimento || item.primeiroVenc,
-        pagas: { ...(plan?.pagas || {}), [String(item.idx)]: localToday() },
+        pagas: { ...currentPagas, [String(item.idx)]: localToday() },
       };
       return runLiveMutation('put', '/financeiro/pagamentos', planPayload(next), 'Pagamento confirmado.');
     }
     upsertPlan(item.origem, item.origemId, {
-      pagas: { ...(plan?.pagas || {}), [item.idx]: localToday() },
+      pagas: { ...currentPagas, [item.idx]: localToday() },
     });
-    if (item.origem === 'multa') {
-      const related = finItems.filter((x) => x.origem === 'multa' && x.origemId === item.origemId);
+    if (item.origem === 'multa' && demoComputed) {
+      const related = demoComputed.allItems.filter((x) => x.origem === 'multa' && x.origemId === item.origemId);
       const allOtherPaid = related.every((x) => x.idx === item.idx || !!x.pagoEm);
       if (allOtherPaid) {
         setFines((prev) => prev.map((f) => (f.id === item.origemId ? { ...f, status: 'Paga' } : f)));
@@ -268,20 +597,30 @@ export default function FinanceiroPage() {
     showToast(`Baixa registrada: ${item.tipo} · ${formatCurrency(item.valor)}.`);
   };
 
-  const undoPayItem = (item: ItemFinanceiro) => {
+  const undoPayItem = (item: FinRow) => {
     const plan = planOf(item);
-    if (liveMode && !plan) {
+    const hasPlan = liveMode ? (item.hasPlan ?? !!plan) : true;
+    if (liveMode && !hasPlan) {
       showToast('Este lançamento foi marcado como pago fora do Financeiro. Regularize o status na origem.', 'error');
       return;
     }
-    const paid = { ...(plan?.pagas || {}) };
+    const paid = { ...(item.pagas ?? plan?.pagas ?? {}) };
     delete paid[String(item.idx)];
-    if (liveMode && plan) {
-      // O backend exige ADMIN para estorno/correção de uma parcela já paga.
-      return runLiveMutation('put', '/financeiro/pagamentos', planPayload({
-        origem: plan.origem, origemId: plan.origemId, forma: plan.forma,
-        parcelas: plan.parcelas, vencimento: plan.vencimento, pagas: paid,
-      }), 'Pagamento desfeito.');
+    if (liveMode) {
+      return runLiveMutation(
+        'put',
+        '/financeiro/pagamentos',
+        planPayload({
+          origem: item.origem,
+          origemId: item.origemId,
+          forma: plan?.forma ?? item.forma,
+          meioPagamento: plan?.meioPagamento ?? item.meioPagamento ?? 'Boleto',
+          parcelas: plan?.parcelas ?? item.parcelas,
+          vencimento: plan?.vencimento || item.primeiroVenc,
+          pagas: paid,
+        }),
+        'Pagamento desfeito.'
+      );
     }
     upsertPlan(item.origem, item.origemId, { pagas: paid });
     if (item.origem === 'multa') {
@@ -290,7 +629,7 @@ export default function FinanceiroPage() {
     showToast('Baixa desfeita: o pagamento voltou a ficar pendente.');
   };
 
-  const openPayEdit = (item: ItemFinanceiro) => {
+  const openPayEdit = (item: FinRow) => {
     const current = planOf(item);
     payEditValidation.resetValidation();
     setPayEdit({
@@ -299,10 +638,11 @@ export default function FinanceiroPage() {
       tipo: item.tipo,
       descricao: item.descricao,
       total: item.total,
+      pagas: item.pagas ?? current?.pagas ?? {},
     });
     setPayForm({
       forma: item.forma,
-      meioPagamento: current?.meioPagamento || 'Boleto',
+      meioPagamento: current?.meioPagamento || item.meioPagamento || 'Boleto',
       parcelas: item.forma === 'parcelado' ? String(item.parcelas) : '2',
       vencimento: item.primeiroVenc,
     });
@@ -353,7 +693,7 @@ export default function FinanceiroPage() {
       valor,
     };
     const plano = {
-      forma: parcelado ? 'parcelado' as const : 'avista' as const,
+      forma: parcelado ? ('parcelado' as const) : ('avista' as const),
       meioPagamento: contaForm.meioPagamento || 'Boleto',
       parcelas,
       vencimento: contaForm.vencimento,
@@ -364,8 +704,6 @@ export default function FinanceiroPage() {
       setSavingConta(true);
       let contaConfirmada = false;
       let planoConfirmado = false;
-      // Cadastro da conta e plano são duas operações HTTP distintas na API.
-      // Em caso de falha da segunda, guardamos o ID da conta para um retry sem duplicá-la.
       try {
         const existing = editingContaId ? contas.find((c) => c.id === editingContaId) : null;
         const accountData = { ...dados, data: existing?.data || localToday() };
@@ -380,19 +718,19 @@ export default function FinanceiroPage() {
         contaConfirmada = true;
         const current = pagamentos.find((p) => p.origem === 'conta' && p.origemId === id);
         await savePlan({
-          origem: 'conta', origemId: id!, ...plano,
+          origem: 'conta',
+          origemId: id!,
+          ...plano,
           pagas: Object.fromEntries(Object.entries(current?.pagas || {}).filter(([index]) => Number(index) < parcelas)),
         });
         planoConfirmado = true;
-        await refreshLiveData();
+        invalidateCacheDomains(['finance', 'dashboard']);
         showToast('Conta e plano de pagamento salvos com sucesso.');
         setContaAberta(false);
         setEditingContaId(null);
         setContaForm(EMPTY_CONTA());
         contaValidation.resetValidation();
       } catch (err) {
-        // A primeira requisição pode ter sido confirmada. Nunca orientar um novo
-        // cadastro indiscriminado: o ID é mantido para uma tentativa segura.
         if (planoConfirmado) {
           const msg = 'Conta e plano salvos, mas a atualização da tela falhou. Recarregue a página.';
           contaValidation.setFormError(msg);
@@ -436,8 +774,6 @@ export default function FinanceiroPage() {
   };
 
   const deleteConta = (id: string) => {
-    const conta = contas.find((c) => c.id === id);
-    if (!conta) return;
     if (liveMode) {
       return runLiveMutation('delete', `/financeiro/contas/${id}`, undefined, 'Conta excluída.');
     }
@@ -456,16 +792,34 @@ export default function FinanceiroPage() {
     const parcelado = payForm.forma === 'parcelado';
     const parcelas = parcelado ? Math.round(Number(payForm.parcelas)) : 1;
     const current = pagamentos.find((p) => p.origem === payEdit.origem && p.origemId === payEdit.origemId);
+    const existingPagas = payEdit.pagas ?? current?.pagas ?? {};
+    const filteredPagas = Object.fromEntries(
+      Object.entries(existingPagas).filter(([index]) => Number(index) < parcelas)
+    );
     if (liveMode) {
-      void runLiveMutation('put', '/financeiro/pagamentos', planPayload({
-        origem: payEdit.origem, origemId: payEdit.origemId,
-        forma: parcelado ? 'parcelado' : 'avista', meioPagamento: payForm.meioPagamento || 'Boleto', parcelas, vencimento: payForm.vencimento,
-        pagas: Object.fromEntries(Object.entries(current?.pagas || {}).filter(([index]) => Number(index) < parcelas)),
-      }), 'Plano atualizado.', undefined, undefined, {
-        onError: (err) => {
-          payEditValidation.applyServerError(err);
-        },
-      }).then((ok) => { if (ok) closePayEdit(); });
+      void runLiveMutation(
+        'put',
+        '/financeiro/pagamentos',
+        planPayload({
+          origem: payEdit.origem,
+          origemId: payEdit.origemId,
+          forma: parcelado ? 'parcelado' : 'avista',
+          meioPagamento: payForm.meioPagamento || 'Boleto',
+          parcelas,
+          vencimento: payForm.vencimento,
+          pagas: filteredPagas,
+        }),
+        'Plano atualizado.',
+        undefined,
+        undefined,
+        {
+          onError: (err) => {
+            payEditValidation.applyServerError(err);
+          },
+        }
+      ).then((ok) => {
+        if (ok) closePayEdit();
+      });
       return;
     }
     upsertPlan(payEdit.origem, payEdit.origemId, {
@@ -473,168 +827,442 @@ export default function FinanceiroPage() {
       meioPagamento: payForm.meioPagamento || 'Boleto',
       parcelas,
       vencimento: payForm.vencimento,
-      pagas: Object.fromEntries(Object.entries(current?.pagas || {}).filter(([index]) => Number(index) < parcelas)),
+      pagas: filteredPagas,
     });
     closePayEdit();
     showToast('Pagamento atualizado!');
   };
 
-  const hoje = localToday();
-  const isYM = (ym: string) => /^\d{4}-\d{2}$/.test(ym);
-  const periodos = [...new Set([
-    hoje.slice(0, 7),
-    ...finItems.map((item) => String(item.vencimento || '').slice(0, 7)).filter(isYM),
-    ...finItems.filter((item) => item.pagoEm).map((item) => String(item.pagoEm || '').slice(0, 7)).filter(isYM),
-    ...trips.flatMap(trip => trip.despesas.filter(d => d.origem === 'manual').map(d => d.data.slice(0, 7))).filter(isYM),
-    ...trips.map((trip) => String(trip.data || '').slice(0, 7)).filter(isYM),
-  ])].sort().reverse();
-  const noPeriodo = (iso: string) => periodo === 'todos' || String(iso).slice(0, 7) === periodo;
-  const itens = finItems.filter((item) => (item.pagoEm ? noPeriodo(item.pagoEm) : noPeriodo(item.vencimento)));
-  const ordenar = (a: ItemFinanceiro, b: ItemFinanceiro) =>
-    a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : a.tipo.localeCompare(b.tipo);
-  const aVencer = itens.filter((item) => !item.pagoEm && item.vencimento >= hoje).sort(ordenar);
-  const proximosSeteDias = aVencer.filter(item => daysBetween(hoje, item.vencimento) <= 7);
-  const venceHoje = aVencer.filter(item => item.vencimento === hoje);
-  const vencidos = itens.filter((item) => !item.pagoEm && item.vencimento < hoje).sort(ordenar);
-  const pagos = itens.filter((item) => item.pagoEm).sort((a, b) =>
-    (a.pagoEm as string) < (b.pagoEm as string) ? 1 : (a.pagoEm as string) > (b.pagoEm as string) ? -1 : b.valor - a.valor
-  );
-  const soma = (list: ItemFinanceiro[]) => list.reduce((sum, item) => sum + item.valor, 0);
-  const viagensPeriodo = trips.filter((trip) => noPeriodo(trip.data)).sort((a, b) => b.data.localeCompare(a.data) || b.numero - a.numero);
-  const faturamentoViagens = viagensPeriodo.reduce((sum, trip) => sum + totalItensViagem(trip), 0);
-  const despesasManuaisViagens = trips.reduce((sum, trip) => sum + trip.despesas.filter((expense) => expense.origem === 'manual' && noPeriodo(expense.data)).reduce((partial, expense) => partial + (Number(expense.valor) || 0), 0), 0);
-  const despesasFinanceiras = soma(itens) + despesasManuaisViagens;
-  const resultadoFinanceiro = faturamentoViagens - despesasFinanceiras;
-  const resumo = TIPOS_FINANCEIRO.map((tipo) => {
-    const lista = itens.filter((item) => item.tipo === tipo);
-    const av = lista.filter((item) => !item.pagoEm && item.vencimento >= hoje);
-    const vc = lista.filter((item) => !item.pagoEm && item.vencimento < hoje);
-    const pg = lista.filter((item) => !!item.pagoEm);
-    return { tipo, av: soma(av), vc: soma(vc), pg: soma(pg), total: soma(lista), qtd: lista.length };
-  }).filter((row) => (row.tipo !== 'Outros' && row.tipo !== 'Custo Fixo') || row.qtd > 0);
-  const total = resumo.reduce((acc, row) => ({
-    av: acc.av + row.av,
-    vc: acc.vc + row.vc,
-    pg: acc.pg + row.pg,
-    geral: acc.geral + row.total,
-    qtd: acc.qtd + row.qtd,
-  }), { av: 0, vc: 0, pg: 0, geral: 0, qtd: 0 });
-  const listaAvisos = abaAvisos === 'vencidos' ? vencidos : pagos;
+  const jumpToWorkspace = (nextTab: FinSituacao, nextDays: number | null = null) => {
+    setSituacao(nextTab);
+    setProximosDias(nextDays);
+    setPage(1);
+    workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
-  const detail = (item: ItemFinanceiro) =>
-    `${item.forma === 'parcelado' ? `Parcela ${item.numParcela}/${item.parcelas}` : 'À vista'}${item.sub ? ` · ${item.sub}` : ''}`;
+  const hasActiveFilters =
+    categoriaFiltro !== 'todos' || busca.trim().length > 0 || (situacao === 'a_vencer' && proximosDias !== null);
 
-  const actionsFor = (item: ItemFinanceiro, isPaid = false) => (
-    <div className="ef-fin-actions flex items-center justify-end gap-2 whitespace-nowrap">
-      {isPaid ? (
-        <Chip tone="teal">Pago</Chip>
-      ) : canWriteFinance ? (
-        <Btn sm v="primary" className="btn-pill" onClick={() => setConfirmPayment(item)}>
-          Marcar como pago
-        </Btn>
-      ) : (
-        <Chip tone="amber">Pendente</Chip>
-      )}
-      {canWriteFinance && item.origem === 'conta' && (
-        <Btn
-          sm
-          v="danger"
-          icon={Trash2}
-          title="Excluir conta"
-          aria-label={`Excluir conta ${item.descricao}`}
-          onClick={() => setDeletingConta(contas.find(c => c.id === item.origemId) || null)}
-        >
-          Excluir
-        </Btn>
-      )}
-      <RowActionsMenu label={`Ações do pagamento ${item.descricao}`} actions={[
-        { label: 'Ver detalhes', icon: Eye, onClick: () => setDetailPayment(item) },
-        ...(canWriteFinance && !isPaid ? [{ label: 'Editar pagamento', icon: Pencil, onClick: () => openPayEdit(item) }] : []),
-        ...(canWriteFinance && isPaid ? [{ label: 'Desfazer pagamento', icon: Undo2, onClick: () => undoPayItem(item) }] : []),
-        ...(canWriteFinance && item.origem === 'conta' ? [{ label: 'Excluir conta', icon: Trash2, danger: true, onClick: () => setDeletingConta(contas.find(c => c.id === item.origemId) || null) }] : []),
-      ]} />
-    </div>
+  const clearFilters = () => {
+    setCategoriaFiltro('todos');
+    setBusca('');
+    setProximosDias(null);
+    setPage(1);
+  };
+
+  const periodOptions = useMemo(() => {
+    const available = summary?.periodosDisponiveis ?? [hoje.slice(0, 7)];
+    return [
+      { value: 'todos', label: 'Todos os períodos' },
+      ...available.map((ym) => ({ value: ym, label: monthLabel(ym) })),
+    ];
+  }, [summary?.periodosDisponiveis, hoje]);
+
+  const categoryOptions = useMemo(
+    () => [
+      { value: 'todos', label: 'Todas as categorias' },
+      ...TIPOS_FINANCEIRO.map((t) => ({ value: t, label: t })),
+    ],
+    []
   );
+
+  const resumo = useMemo(() => summary?.resumoPorCategoria ?? [], [summary]);
+  const totalResumo = useMemo(
+    () =>
+      resumo.reduce(
+        (acc, row) => ({
+          av: acc.av + row.aVencer,
+          vc: acc.vc + row.vencido,
+          pg: acc.pg + row.pago,
+          geral: acc.geral + row.total,
+          qtd: acc.qtd + row.qtd,
+        }),
+        { av: 0, vc: 0, pg: 0, geral: 0, qtd: 0 }
+      ),
+    [resumo]
+  );
+
+  // Ações de linha sem botão Excluir duplicado fora do menu contextual
+  const actionsFor = (item: FinRow) => {
+    const isPaid = Boolean(item.pagoEm);
+    return (
+      <div className="ef-fin-actions flex items-center justify-end gap-2 whitespace-nowrap">
+        {isPaid ? (
+          <Chip tone="teal">Pago</Chip>
+        ) : canWriteFinance ? (
+          <Btn sm v="primary" className="btn-pill" onClick={() => setConfirmPayment(item)}>
+            Baixar
+          </Btn>
+        ) : (
+          <Chip tone="amber">Pendente</Chip>
+        )}
+        <RowActionsMenu
+          label={`Ações do pagamento ${item.descricao}`}
+          actions={[
+            { label: 'Ver detalhes', icon: Eye, onClick: () => setDetailPayment(item) },
+            ...(canWriteFinance && !isPaid ? [{ label: 'Editar pagamento', icon: Pencil, onClick: () => openPayEdit(item) }] : []),
+            ...(canWriteFinance && isPaid ? [{ label: 'Desfazer pagamento', icon: Undo2, onClick: () => undoPayItem(item) }] : []),
+            ...(canWriteFinance && item.origem === 'conta'
+              ? [
+                  {
+                    label: 'Excluir conta',
+                    icon: Trash2,
+                    danger: true,
+                    onClick: () =>
+                      setDeletingConta({
+                        id: item.origemId,
+                        descricao: item.descricao,
+                        valor: item.total,
+                      }),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </div>
+    );
+  };
+
+  const renderDeadlineCell = (item: FinRow) => {
+    if (item.pagoEm) {
+      return (
+        <td className="mono whitespace-nowrap">
+          <div>{formatDateBR(item.pagoEm)}</div>
+          <div className="ef-sans ef-t11_5" style={{ color: 'var(--mute)' }}>
+            venc. {formatDateShort(item.vencimento)}
+          </div>
+        </td>
+      );
+    }
+    const isOverdue = item.vencimento < hoje;
+    if (isOverdue) {
+      const atraso = daysBetween(item.vencimento, hoje);
+      return (
+        <td className="mono whitespace-nowrap">
+          <div>{formatDateBR(item.vencimento)}</div>
+          <div className="ef-sans ef-t11_5 font-semibold" style={{ color: 'var(--red)' }}>
+            há {atraso} dia{atraso !== 1 ? 's' : ''}
+          </div>
+        </td>
+      );
+    }
+    const dias = daysBetween(hoje, item.vencimento);
+    return (
+      <td className="mono whitespace-nowrap">
+        <div>{formatDateBR(item.vencimento)}</div>
+        <div className={`ef-sans ef-t11_5 ef-fin-deadline ${dias === 0 ? 'ef-fin-deadline-today' : ''}`}>
+          {dias === 0 ? 'Vence hoje' : dias === 1 ? 'Amanhã' : `em ${dias} dias`}
+        </div>
+      </td>
+    );
+  };
 
   return (
     <div className="ef-financeiro space-y-5">
-      <div className="ef-fin-top">
-        <div className="flex items-center gap-3 min-w-0">
-          <span className="ef-tile" style={{ background: 'linear-gradient(135deg,#0B2342,#1F5AA6)' }}><Wallet size={21} /></span>
+      {/* Cabeçalho corporativo enxuto */}
+      <div className="ef-fin-header-bar">
+        <div className="ef-fin-header-title">
+          <span
+            className="ef-ticon"
+            style={{ background: 'var(--blue-soft)', color: 'var(--blue-ink)', width: 38, height: 38, borderRadius: 10 }}
+          >
+            <Wallet size={19} />
+          </span>
           <div className="min-w-0">
-            <h2 className="disp" style={{ fontSize: 20, fontWeight: 600, lineHeight: 1.2 }}>Acompanhe seus pagamentos</h2>
-            <p className="ef-t13 mt-1" style={{ color: 'var(--mute)' }}>Contas a pagar, vencimentos e baixas em um só lugar</p>
+            <h2 className="disp">Central financeira</h2>
+            <p>Contas a pagar, baixas e resultado operacional por período</p>
           </div>
         </div>
-        <div className="ef-fin-controls flex items-center gap-3 flex-wrap">
-          <label className="ef-period">
-            <Calendar size={16} />
-            <select aria-label="Período" value={periodo} onChange={(e) => setPeriodo(e.target.value)}>
-              <option value="todos">Todos os períodos</option>
-              {periodos.map((ym) => <option key={ym} value={ym}>{monthLabel(ym)}</option>)}
-            </select>
-          </label>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <AppSelect
+            variant="pill"
+            icon={Calendar}
+            ariaLabel="Filtrar período financeiro"
+            value={periodo}
+            onChange={(val) => setPeriodo(val)}
+            options={periodOptions}
+            searchable={periodOptions.length > 10}
+            searchPlaceholder="Buscar mês/ano..."
+          />
           {canWriteFinance && (
-            <Btn v="primary" className="btn-pill" icon={Plus} onClick={() => openContaModal()}>Lançar conta a pagar</Btn>
+            <Btn v="primary" icon={Plus} onClick={() => openContaModal()}>
+              Lançar conta a pagar
+            </Btn>
           )}
         </div>
       </div>
 
-      <div className="ef-fin-priorities" aria-label="Prioridades de pagamento">
-        <button type="button" className="ef-fin-priority ef-fin-priority-red" onClick={() => { setAbaAvisos('vencidos'); document.getElementById('financeiro-avisos')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}><span>Vencidos</span><strong>{vencidos.length} parcela{vencidos.length !== 1 ? 's' : ''}</strong><small>{formatCurrency(soma(vencidos))}</small></button>
-        <button type="button" className="ef-fin-priority ef-fin-priority-amber" onClick={() => document.getElementById('financeiro-a-vencer')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}><span>Vencem hoje</span><strong>{venceHoje.length} parcela{venceHoje.length !== 1 ? 's' : ''}</strong><small>{formatCurrency(soma(venceHoje))}</small></button>
-        <button type="button" className="ef-fin-priority" onClick={() => document.getElementById('financeiro-a-vencer')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}><span>Próximos 7 dias</span><strong>{proximosSeteDias.length} parcela{proximosSeteDias.length !== 1 ? 's' : ''}</strong><small>{formatCurrency(soma(proximosSeteDias))}</small></button>
-      </div>
-
-      <div className="ef-g-kpi ef-fin-kpis">
-        <Kpi label="Total a pagar" value={soma(aVencer) + soma(vencidos)} fmt={formatCurrency} icon={DollarSign} tone={{ bg: 'var(--blue-soft)', fg: 'var(--blue-ink)' }} sub="A vencer + vencido" delay={0} />
-        <Kpi label="Total pago" value={soma(pagos)} fmt={formatCurrency} icon={CheckCircle2} tone={{ bg: 'var(--teal-soft)', fg: 'var(--teal-ink)' }} sub="Baixas registradas" delay={70} />
-        <Kpi label="Total vencido" value={soma(vencidos)} fmt={formatCurrency} icon={AlertTriangle} tone={{ bg: 'var(--red-soft)', fg: 'var(--red-ink)' }} sub={`${vencidos.length} parcela(s) em atraso`} delay={140} />
-        <Kpi label="Lançamentos" value={itens.length} fmt={(n) => formatNumber(Math.round(n))} icon={Calendar} tone={{ bg: 'var(--soft)', fg: 'var(--ink)' }} sub="Parcelas no período" delay={210} />
-      </div>
-
-      <div className="card p-4 space-y-3 ef-rise">
-        <SectionHead title="Lucro e despesas do período" sub="Faturamento informado nas viagens menos as despesas lançadas no Financeiro." />
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 ef-fin-kpis">
-          <Kpi label="Faturamento das viagens" value={faturamentoViagens} fmt={formatCurrency} icon={DollarSign} tone={{ bg: 'var(--teal-soft)', fg: 'var(--teal-ink)' }} sub={`${viagensPeriodo.length} viagem(ns) no período`} />
-          <Kpi label="Despesas financeiras" value={despesasFinanceiras} fmt={formatCurrency} icon={Wallet} tone={{ bg: 'var(--red-soft)', fg: 'var(--red-ink)' }} sub="Contas, parcelas, lançamentos e despesas manuais das viagens" />
-          <Kpi label="Resultado (lucro)" value={resultadoFinanceiro} fmt={formatCurrency} icon={CheckCircle2} tone={{ bg: resultadoFinanceiro >= 0 ? 'var(--teal-soft)' : 'var(--red-soft)', fg: resultadoFinanceiro >= 0 ? 'var(--teal-ink)' : 'var(--red-ink)' }} sub="Faturamento − despesas" />
+      {/* Estado explícito de erro: nunca substituir valores ausentes por zero */}
+      {liveMode && ledgerQuery.error && (
+        <div className="card p-4 flex items-center justify-between gap-3 flex-wrap" role="alert">
+          <div className="flex items-center gap-3 min-w-0">
+            <AlertTriangle size={18} style={{ color: 'var(--red)', flexShrink: 0 }} />
+            <div className="min-w-0">
+              <div className="font-semibold ef-t13_5">Erro ao consultar dados financeiros</div>
+              <div className="ef-t12_5" style={{ color: 'var(--mute)' }}>
+                {ledgerQuery.error}
+              </div>
+            </div>
+          </div>
+          <Btn sm icon={RefreshCw} onClick={() => void ledgerQuery.refetch(true)}>
+            Tentar novamente
+          </Btn>
         </div>
-        <div className="overflow-x-auto">
-          <table className="tbl ef-compact">
-            <thead><tr><th>Viagem</th><th>Data</th><th>Trajeto</th><th className="ef-tr">Faturamento</th><th className="ef-tr">Saldo da viagem</th></tr></thead>
-            <tbody>
-              {viagensPeriodo.length ? viagensPeriodo.map((trip) => {
-                const receita = totalItensViagem(trip); const saldo = receita - totalDespesasViagem(trip);
-                return <tr key={trip.id}><td className="font-semibold">Nº {trip.numero}</td><td className="mono">{formatDateBR(trip.data)}</td><td>{trip.origem || '—'} → {trip.destino || '—'}</td><td className="mono text-right font-semibold">{formatCurrency(receita)}</td><td className="mono text-right" style={{ color: saldo >= 0 ? 'var(--teal-ink)' : 'var(--red-ink)' }}>{formatCurrency(saldo)}</td></tr>;
-              }) : <tr><td colSpan={5} className="text-center" style={{ color: 'var(--mute)' }}>Nenhum faturamento de viagem neste período.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      )}
 
-      <div id="financeiro-a-vencer" className="card overflow-hidden ef-rise ef-fin-card ef-scroll-anchor">
-        <SectionHead title="Pagamentos a vencer" sub="Inclui abastecimentos, manutenções e multas integradas, reformas de pneus e contas avulsas.">
-          <Chip tone="teal">{aVencer.length} pagamento(s) · {formatCurrency(soma(aVencer))}</Chip>
-        </SectionHead>
-        {aVencer.length === 0 ? (
-          <Empty icon={CheckCircle2} title="Nenhum pagamento a vencer" text="Os lançamentos integrados aparecem aqui. Use o botão acima para incluir uma conta avulsa." />
+      {/* NÍVEL 1 — Resumo financeiro (indicadores essenciais, sem duplicação) */}
+      {summary ? (
+        <>
+          <div className="ef-g-kpi ef-fin-kpis">
+            <Kpi
+              label="Total a pagar"
+              value={summary.totalAPagar}
+              fmt={formatCurrency}
+              icon={DollarSign}
+              tone={{ bg: 'var(--blue-soft)', fg: 'var(--blue-ink)' }}
+              sub={`${formatNumber(summary.qtdAVencer)} a vencer · ${formatNumber(summary.qtdVencidos)} vencido(s)`}
+              delay={0}
+            />
+            <Kpi
+              label="Total pago"
+              value={summary.totalPago}
+              fmt={formatCurrency}
+              icon={CheckCircle2}
+              tone={{ bg: 'var(--teal-soft)', fg: 'var(--teal-ink)' }}
+              sub={`${formatNumber(summary.qtdPagos)} baixa(s) no período`}
+              delay={50}
+            />
+            <Kpi
+              label="Total vencido"
+              value={summary.totalVencido}
+              fmt={formatCurrency}
+              icon={AlertTriangle}
+              tone={{ bg: 'var(--red-soft)', fg: 'var(--red-ink)' }}
+              sub={`${formatNumber(summary.qtdVencidos)} parcela(s) em atraso`}
+              delay={100}
+            />
+            <Kpi
+              label="Resultado financeiro"
+              value={summary.resultadoFinanceiro}
+              fmt={formatCurrency}
+              icon={TrendingUp}
+              tone={{
+                bg: summary.resultadoFinanceiro >= 0 ? 'var(--teal-soft)' : 'var(--red-soft)',
+                fg: summary.resultadoFinanceiro >= 0 ? 'var(--teal-ink)' : 'var(--red-ink)',
+              }}
+              sub={`Receita ${formatCurrency(summary.faturamentoViagens)} − Despesas ${formatCurrency(summary.despesasFinanceiras)}`}
+              delay={150}
+            />
+          </div>
+
+          {/* Faixa compacta de avisos prioritários de vencimento */}
+          <div className="ef-fin-alert-strip" aria-label="Avisos prioritários de vencimento">
+            <button
+              type="button"
+              className={`ef-fin-alert-pill ${summary.qtdVencidos > 0 ? 'is-red' : ''} ${situacao === 'vencidos' ? 'is-active' : ''}`}
+              onClick={() => jumpToWorkspace('vencidos', null)}
+            >
+              <AlertTriangle size={14} />
+              <span>Vencidos:</span>
+              <span className="mono">{summary.qtdVencidos}</span>
+              <span className="mono opacity-80">· {formatCurrency(summary.totalVencido)}</span>
+            </button>
+            <button
+              type="button"
+              className={`ef-fin-alert-pill ${summary.qtdVenceHoje > 0 ? 'is-amber' : ''} ${situacao === 'a_vencer' && proximosDias === 0 ? 'is-active' : ''}`}
+              onClick={() => jumpToWorkspace('a_vencer', proximosDias === 0 ? null : 0)}
+            >
+              <Calendar size={14} />
+              <span>Vencem hoje:</span>
+              <span className="mono">{summary.qtdVenceHoje}</span>
+              <span className="mono opacity-80">· {formatCurrency(summary.totalVenceHoje)}</span>
+            </button>
+            <button
+              type="button"
+              className={`ef-fin-alert-pill ${situacao === 'a_vencer' && proximosDias === 7 ? 'is-active' : ''}`}
+              onClick={() => jumpToWorkspace('a_vencer', proximosDias === 7 ? null : 7)}
+            >
+              <Calendar size={14} />
+              <span>Próximos 7 dias:</span>
+              <span className="mono">{summary.qtdProximos7Dias}</span>
+              <span className="mono opacity-80">· {formatCurrency(summary.totalProximos7Dias)}</span>
+            </button>
+          </div>
+        </>
+      ) : !ledgerQuery.error ? (
+        <div className="ef-g-kpi ef-fin-kpis">
+          {[0, 1, 2, 3].map((idx) => (
+            <div key={idx} className="card p-4 space-y-2 animate-pulse">
+              <div className="h-3 w-24 rounded" style={{ background: 'var(--soft)' }} />
+              <div className="h-7 w-32 rounded" style={{ background: 'var(--soft)' }} />
+              <div className="h-3 w-28 rounded" style={{ background: 'var(--soft)' }} />
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {/* NÍVEL 2 — Operação financeira (abas segmentadas + filtros + tabela com altura limitada + paginação real) */}
+      <div ref={workspaceRef} id="financeiro-operacao" className="card overflow-hidden ef-rise ef-scroll-anchor">
+        <div className="ef-fin-workspace-head">
+          <div className="ef-fin-tabs" role="tablist" aria-label="Situação dos lançamentos financeiros">
+            {(
+              [
+                { id: 'a_vencer', label: 'A vencer', count: summary?.qtdAVencer ?? 0, danger: false },
+                { id: 'vencidos', label: 'Vencidos', count: summary?.qtdVencidos ?? 0, danger: (summary?.qtdVencidos ?? 0) > 0 },
+                { id: 'pagos', label: 'Pagos', count: summary?.qtdPagos ?? 0, danger: false },
+                { id: 'todos', label: 'Todos os lançamentos', count: summary?.totalLancamentos ?? 0, danger: false },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={situacao === tab.id}
+                className={`ef-fin-tab ${situacao === tab.id ? 'is-active' : ''} ${tab.danger ? 'is-danger' : ''}`}
+                onClick={() => {
+                  setSituacao(tab.id);
+                  if (tab.id !== 'a_vencer') setProximosDias(null);
+                }}
+              >
+                <span>{tab.label}</span>
+                <span className="ef-fin-tab-count">{formatNumber(tab.count)}</span>
+              </button>
+            ))}
+          </div>
+
+          {summary && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <Chip tone={situacao === 'vencidos' ? 'red' : situacao === 'pagos' ? 'teal' : 'blue'}>
+                {formatNumber(pagination.totalItems)} registro{pagination.totalItems !== 1 ? 's' : ''} ·{' '}
+                {formatCurrency(summary.valorFiltrado)}
+              </Chip>
+            </div>
+          )}
+        </div>
+
+        {/* Barra de filtros compacta */}
+        <div className="ef-fin-filter-bar">
+          <label className="ef-list-search" style={{ minWidth: 230, flex: '1 1 240px', maxWidth: 360 }}>
+            <Search size={15} />
+            <input
+              type="search"
+              placeholder="Buscar por descrição, placa, fornecedor ou AIT..."
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              aria-label="Buscar lançamentos financeiros"
+            />
+            {busca && (
+              <button type="button" onClick={() => setBusca('')} aria-label="Limpar busca">
+                <X size={14} />
+              </button>
+            )}
+          </label>
+
+          <AppSelect
+            compact
+            ariaLabel="Filtrar por categoria"
+            value={categoriaFiltro}
+            onChange={(val) => setCategoriaFiltro(val)}
+            options={categoryOptions}
+          />
+
+          {situacao === 'a_vencer' && proximosDias !== null && (
+            <Chip tone="amber">
+              {proximosDias === 0 ? 'Vence hoje' : `Próximos ${proximosDias} dias`}
+            </Chip>
+          )}
+
+          {hasActiveFilters && (
+            <Btn sm onClick={clearFilters}>
+              Limpar filtros
+            </Btn>
+          )}
+        </div>
+
+        {/* Tabela com altura máxima controlada (auto quando poucos registros) e header sticky */}
+        {liveMode && ledgerQuery.isLoading && !activeLedger ? (
+          <div className="p-8 text-center ef-t13" style={{ color: 'var(--mute)' }}>
+            Carregando lançamentos financeiros...
+          </div>
+        ) : rows.length === 0 ? (
+          <Empty
+            icon={CheckCircle2}
+            title={
+              hasActiveFilters
+                ? 'Nenhum lançamento encontrado para os filtros aplicados'
+                : situacao === 'vencidos'
+                  ? 'Nenhum pagamento vencido neste período'
+                  : situacao === 'pagos'
+                    ? 'Nenhum pagamento baixado neste período'
+                    : 'Nenhum pagamento encontrado neste período'
+            }
+            text={
+              hasActiveFilters
+                ? 'Ajuste a busca, a categoria ou o período para visualizar outros lançamentos.'
+                : 'Lançamentos integrados e contas avulsas aparecem aqui automaticamente.'
+            }
+          />
         ) : (
-          <div className="ef-fin-table-scroll overflow-x-auto" style={{ padding: '10px 10px 12px' }}>
-            <table className="tbl ef-pillhead">
-              <thead><tr><th>Tipo</th><th>Descrição</th><th className="ef-tr">Valor</th><th>Vencimento</th><th>Forma</th><th className="ef-tc">Parcelas</th><th className="ef-tr">Ações</th></tr></thead>
+          <div className="ef-scroll-table">
+            <table className="tbl ef-compact">
+              <thead>
+                <tr>
+                  <th>Categoria</th>
+                  <th>Descrição</th>
+                  <th className="ef-tr">Valor</th>
+                  <th>{situacao === 'pagos' ? 'Pago em' : 'Vencimento'}</th>
+                  <th>Condição</th>
+                  <th className="ef-tr">Ações</th>
+                </tr>
+              </thead>
               <tbody>
-                {aVencer.map((item) => {
+                {rows.map((item) => {
                   const Icon = ICON[item.tipo];
-                  const dias = daysBetween(hoje, item.vencimento);
+                  const isTodayDue = !item.pagoEm && item.vencimento === hoje;
                   return (
-                    <tr key={item.key} style={item.vencimento === hoje ? { background: 'rgba(242,176,30,.12)' } : undefined}>
-                      <td><span className="flex items-center gap-2"><span className="ef-ticon" style={{ background: 'var(--soft)', color: 'var(--ink2)', width: 34, height: 34, borderRadius: 10 }}><Icon size={17} /></span><span className="font-semibold">{item.tipo}</span></span></td>
-                      <td style={{ minWidth: 190, maxWidth: 340 }}><div className="font-semibold">{item.descricao}</div>{item.sub && <div className="ef-t12" style={{ color: 'var(--blue-ink)' }}>{item.sub}</div>}</td>
-                      <td className="mono ef-fin-amount text-right font-bold">{formatCurrency(item.valor)}{item.forma === 'parcelado' && <div className="ef-t11_5 font-normal" style={{ color: 'var(--mute)' }}>Total {formatCurrency(item.total)}</div>}</td>
-                      <td className="mono">{formatDateBR(item.vencimento)}<div className={`ef-sans ef-t11_5 ef-fin-deadline ${dias === 0 ? 'ef-fin-deadline-today' : ''}`}>{dias === 0 ? 'Hoje' : dias === 1 ? 'Amanhã' : `em ${dias} dias`}</div></td>
-                      <td>{item.forma === 'parcelado' ? 'Parcelado' : 'À vista'}</td>
-                      <td className="mono ef-tc">{item.forma === 'parcelado' ? `${item.numParcela} de ${item.parcelas}` : '—'}</td>
+                    <tr
+                      key={item.key}
+                      style={isTodayDue ? { background: 'rgba(242,176,30,.10)' } : undefined}
+                    >
+                      <td className="whitespace-nowrap">
+                        <span className="inline-flex items-center gap-2">
+                          <span
+                            className="ef-ticon"
+                            style={{ background: 'var(--soft)', color: 'var(--ink2)', width: 30, height: 30, borderRadius: 8 }}
+                          >
+                            <Icon size={15} />
+                          </span>
+                          <span className="font-semibold ef-t13">{item.tipo}</span>
+                        </span>
+                      </td>
+                      <td style={{ minWidth: 200, maxWidth: 360 }}>
+                        <div className="font-semibold ef-cell-truncate-wide" title={item.descricao}>
+                          {item.descricao}
+                        </div>
+                        {item.sub && (
+                          <div className="ef-t12 ef-cell-truncate-wide" style={{ color: 'var(--mute)' }} title={item.sub}>
+                            {item.sub}
+                          </div>
+                        )}
+                      </td>
+                      <td className="mono text-right font-bold whitespace-nowrap">
+                        {formatCurrency(item.valor)}
+                        {item.forma === 'parcelado' && (
+                          <div className="ef-t11_5 font-normal" style={{ color: 'var(--mute)' }}>
+                            Total {formatCurrency(item.total)}
+                          </div>
+                        )}
+                      </td>
+                      {renderDeadlineCell(item)}
+                      <td className="whitespace-nowrap ef-t12_5" style={{ color: 'var(--ink2)' }}>
+                        {item.forma === 'parcelado' ? (
+                          <span className="mono">
+                            {item.numParcela}/{item.parcelas}
+                          </span>
+                        ) : (
+                          'À vista'
+                        )}
+                      </td>
                       <td>{actionsFor(item)}</td>
                     </tr>
                   );
@@ -643,120 +1271,301 @@ export default function FinanceiroPage() {
             </table>
           </div>
         )}
+
+        <Pagination
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          totalItems={pagination.totalItems}
+          totalPages={pagination.totalPages}
+          onPageChange={setPage}
+          onPageSizeChange={(next) => {
+            setPageSize(next);
+            setPage(1);
+          }}
+          isLoading={liveMode && ledgerQuery.isFetching}
+          itemLabel="lançamento"
+          itemLabelPlural="lançamentos"
+        />
       </div>
 
-      <div className="ef-g-fin">
-        <div className="card overflow-hidden ef-rise ef-fin-card">
-          <div className="ef-band">
-            <span className="ef-tile ef-tile-glass"><DollarSign size={21} /></span>
-            <div className="min-w-0"><h3>Resumo por categoria</h3><p>Valores em R$ por situação do pagamento</p></div>
-            <svg className="ef-wave" viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 100C70 30 130 96 196 46S280 8 300 0V100Z" fill="rgba(255,255,255,.10)" /></svg>
-          </div>
-          <div className="ef-band-body overflow-x-auto">
-            <table className="tbl ef-compact ef-pillhead">
-              <thead><tr><th>Categoria</th><th className="ef-tr">A vencer</th><th className="ef-tr">Vencido</th><th className="ef-tr">Pago</th><th className="ef-tr">Total</th></tr></thead>
+      {/* NÍVEL 3 — Análise financeira (Resumo por categoria limpo + Faturamento por viagem paginado) */}
+      <div className="ef-fin-analytics-grid">
+        {/* Resumo por categoria — cabeçalho discreto sem gradiente nem onda SVG */}
+        <div className="card overflow-hidden ef-rise">
+          <SectionHead
+            title="Resumo por categoria"
+            sub="Consolidação de todo o período selecionado por situação (valores em R$)"
+          >
+            <Chip tone="gray">{formatNumber(totalResumo.qtd)} parcela(s)</Chip>
+          </SectionHead>
+          <div className="ef-scroll-table is-compact">
+            <table className="tbl ef-compact">
+              <thead>
+                <tr>
+                  <th>Categoria</th>
+                  <th className="ef-tr">A vencer</th>
+                  <th className="ef-tr">Vencido</th>
+                  <th className="ef-tr">Pago</th>
+                  <th className="ef-tr">Total</th>
+                </tr>
+              </thead>
               <tbody>
                 {resumo.map((row) => {
                   const Icon = ICON[row.tipo];
                   return (
                     <tr key={row.tipo}>
-                      <td><span className="flex items-center gap-2"><span className="ef-ticon" style={{ background: 'var(--soft)', color: 'var(--ink2)', width: 34, height: 34, borderRadius: 10 }}><Icon size={17} /></span><span><b>{row.tipo}</b><span className="block ef-t11_5" style={{ color: 'var(--mute)' }}>{row.qtd} pagamento(s)</span></span></span></td>
-                      <td className="mono text-right">{row.av > 0 ? formatDec(row.av) : '—'}</td>
-                      <td className="mono text-right" style={{ color: row.vc > 0 ? 'var(--red)' : undefined, fontWeight: row.vc > 0 ? 700 : undefined }}>{row.vc > 0 ? formatDec(row.vc) : '—'}</td>
-                      <td className="mono text-right" style={{ color: row.pg > 0 ? 'var(--teal)' : undefined, fontWeight: row.pg > 0 ? 700 : undefined }}>{row.pg > 0 ? formatDec(row.pg) : '—'}</td>
-                      <td className="mono text-right font-bold">{row.total > 0 ? formatDec(row.total) : '—'}</td>
+                      <td className="whitespace-nowrap">
+                        <span className="inline-flex items-center gap-2">
+                          <span
+                            className="ef-ticon"
+                            style={{ background: 'var(--soft)', color: 'var(--ink2)', width: 28, height: 28, borderRadius: 8 }}
+                          >
+                            <Icon size={14} />
+                          </span>
+                          <span>
+                            <b className="ef-t13">{row.tipo}</b>
+                            <span className="block ef-t11_5" style={{ color: 'var(--mute)' }}>
+                              {formatNumber(row.qtd)} lanc.
+                            </span>
+                          </span>
+                        </span>
+                      </td>
+                      <td className="mono text-right whitespace-nowrap">{row.aVencer > 0 ? formatDec(row.aVencer) : '—'}</td>
+                      <td
+                        className="mono text-right whitespace-nowrap"
+                        style={{ color: row.vencido > 0 ? 'var(--red)' : undefined, fontWeight: row.vencido > 0 ? 700 : undefined }}
+                      >
+                        {row.vencido > 0 ? formatDec(row.vencido) : '—'}
+                      </td>
+                      <td
+                        className="mono text-right whitespace-nowrap"
+                        style={{ color: row.pago > 0 ? 'var(--teal)' : undefined, fontWeight: row.pago > 0 ? 700 : undefined }}
+                      >
+                        {row.pago > 0 ? formatDec(row.pago) : '—'}
+                      </td>
+                      <td className="mono text-right font-bold whitespace-nowrap">
+                        {row.total > 0 ? formatDec(row.total) : '—'}
+                      </td>
                     </tr>
                   );
                 })}
                 <tr className="ef-total">
-                  <td><b>Total geral</b><span className="block ef-t11_5" style={{ color: 'var(--mute)' }}>{total.qtd} pagamento(s)</span></td>
-                  <td className="mono text-right font-bold">{formatDec(total.av)}</td>
-                  <td className="mono text-right font-bold" style={{ color: total.vc > 0 ? 'var(--red)' : undefined }}>{formatDec(total.vc)}</td>
-                  <td className="mono text-right font-bold">{formatDec(total.pg)}</td>
-                  <td className="mono text-right font-bold">{formatDec(total.geral)}</td>
+                  <td>
+                    <b>Total geral</b>
+                    <span className="block ef-t11_5" style={{ color: 'var(--mute)' }}>
+                      {formatNumber(totalResumo.qtd)} parcela(s)
+                    </span>
+                  </td>
+                  <td className="mono text-right font-bold whitespace-nowrap">{formatDec(totalResumo.av)}</td>
+                  <td className="mono text-right font-bold whitespace-nowrap" style={{ color: totalResumo.vc > 0 ? 'var(--red)' : undefined }}>
+                    {formatDec(totalResumo.vc)}
+                  </td>
+                  <td className="mono text-right font-bold whitespace-nowrap">{formatDec(totalResumo.pg)}</td>
+                  <td className="mono text-right font-bold whitespace-nowrap">{formatDec(totalResumo.geral)}</td>
                 </tr>
               </tbody>
             </table>
           </div>
         </div>
 
-        <div id="financeiro-avisos" className="card overflow-hidden ef-rise ef-fin-card ef-scroll-anchor">
-          <div className="ef-cardhead" style={{ borderBottom: 0 }}>
-            <span className="ef-tile" style={{ background: 'linear-gradient(135deg,#1F5AA6,#3B82F6)' }}><Bell size={20} /></span>
-            <div className="min-w-0 flex-1"><h3>Avisos de pagamento</h3><p>Vencidos e pagos, separados e ordenados por data</p></div>
-            <Btn className="btn-pill btn-oblue" aria-expanded={expandirAvisos} aria-controls="financeiro-avisos-lista" onClick={() => setExpandirAvisos((prev) => !prev)}>{expandirAvisos ? 'Ver menos' : 'Ver todos'}<ChevronRight size={14} /></Btn>
-          </div>
-          <div className="ef-seltiles">
-            <button type="button" aria-pressed={abaAvisos === 'vencidos'} className={`ef-seltile ef-seltile-red ${abaAvisos === 'vencidos' ? 'on' : ''}`} onClick={() => setAbaAvisos('vencidos')}>
-              <span className="ef-circle" style={{ background: 'var(--red)' }}>!</span>
-              <span className="ef-seltile-txt"><b style={{ color: 'var(--red-ink)' }}>Vencidos</b><span>{vencidos.length} pagamento(s)</span></span>
-              <span className="ef-seltile-val mono" style={{ color: 'var(--red)' }}>{formatCurrency(soma(vencidos))}</span>
-            </button>
-            <button type="button" aria-pressed={abaAvisos === 'pagos'} className={`ef-seltile ef-seltile-green ${abaAvisos === 'pagos' ? 'on' : ''}`} onClick={() => setAbaAvisos('pagos')}>
-              <span className="ef-circle" style={{ background: 'var(--brand)' }}><CheckCircle2 size={20} /></span>
-              <span className="ef-seltile-txt"><b style={{ color: 'var(--teal-ink)' }}>Pagos</b><span>{pagos.length} pagamento(s)</span></span>
-              <span className="ef-seltile-val mono" style={{ color: 'var(--teal)' }}>{formatCurrency(soma(pagos))}</span>
-            </button>
-          </div>
-          {listaAvisos.length === 0 ? (
-            <div className="px-5 py-4" style={{ color: 'var(--mute)' }}>{abaAvisos === 'vencidos' ? 'Nenhum pagamento vencido.' : 'Nenhum pagamento baixado ainda.'}</div>
-          ) : (
-            <div id="financeiro-avisos-lista" className="ef-fin-wrap" style={{ margin: '8px 10px 12px', maxHeight: expandirAvisos ? 'none' : 262 }}>
-              <table className="tbl ef-fin ef-pillhead">
-                <thead><tr><th>Descrição</th><th>{abaAvisos === 'vencidos' ? 'Vencimento' : 'Pago em'}</th><th className="ef-tr">Valor</th><th className="ef-tr">Ações</th></tr></thead>
-                <tbody>
-                  {listaAvisos.map((item) => {
-                    const Icon = ICON[item.tipo];
-                    return (
-                      <tr key={item.key}>
-                        <td><span className="flex items-center gap-2" style={{ minWidth: 0 }}><span className="ef-ticon" style={{ background: 'var(--soft)', color: 'var(--ink2)', width: 36, height: 36, borderRadius: 10 }}><Icon size={17} /></span><span style={{ minWidth: 0, flex: 1 }}><span className="ef-ell font-semibold" title={item.descricao}>{item.descricao}</span><span className="ef-ell ef-t12" style={{ color: 'var(--blue-ink)' }} title={`${item.tipo} · ${detail(item)}`}>{item.tipo} · {detail(item)}</span></span></span></td>
-                        {abaAvisos === 'vencidos' ? (
-                          <td className="mono">{formatDateBR(item.vencimento)}<div className="ef-sans ef-t11_5" style={{ color: 'var(--red)' }}>{`há ${daysBetween(item.vencimento, hoje)} dia(s)`}</div></td>
-                        ) : (
-                          <td className="mono">{formatDateBR(item.pagoEm)}<div className="ef-sans ef-t11_5" style={{ color: 'var(--mute)' }}>venc. {formatDateShort(item.vencimento)}</div></td>
-                        )}
-                        <td className="mono text-right font-bold">{formatCurrency(item.valor)}</td>
-                        <td>{actionsFor(item, abaAvisos === 'pagos')}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+        {/* Faturamento e resultado por viagem — altura controlada e paginação real */}
+        <div className="card overflow-hidden ef-rise">
+          <SectionHead
+            title="Faturamento e saldo por viagem"
+            sub={
+              activeTrips
+                ? `${formatNumber(activeTrips.summary.totalViagens)} viagem(ns) · Receita ${formatCurrency(activeTrips.summary.faturamentoTotal)} · Saldo ${formatCurrency(activeTrips.summary.saldoTotal)}`
+                : 'Receita de fretes menos despesas vinculadas à viagem'
+            }
+          />
+          {liveMode && tripsQuery.error ? (
+            <div className="p-5 flex items-center justify-between gap-3">
+              <span className="ef-t13" style={{ color: 'var(--red)' }}>
+                {tripsQuery.error}
+              </span>
+              <Btn sm icon={RefreshCw} onClick={() => void tripsQuery.refetch(true)}>
+                Recarregar
+              </Btn>
             </div>
+          ) : liveMode && tripsQuery.isLoading && !activeTrips ? (
+            <div className="p-6 text-center ef-t13" style={{ color: 'var(--mute)' }}>
+              Carregando viagens do período...
+            </div>
+          ) : !activeTrips || activeTrips.items.length === 0 ? (
+            <Empty
+              icon={TrendingUp}
+              title="Nenhuma viagem neste período"
+              text="O faturamento e o saldo das viagens registradas aparecem aqui."
+            />
+          ) : (
+            <>
+              <div className="ef-scroll-table is-compact">
+                <table className="tbl ef-compact">
+                  <thead>
+                    <tr>
+                      <th>Viagem</th>
+                      <th>Data</th>
+                      <th>Placa</th>
+                      <th>Trajeto</th>
+                      <th className="ef-tr">Faturamento</th>
+                      <th className="ef-tr">Saldo</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeTrips.items.map((trip) => (
+                      <tr key={trip.id}>
+                        <td className="font-semibold mono whitespace-nowrap">Nº {trip.numero}</td>
+                        <td className="mono whitespace-nowrap">{formatDateBR(trip.data)}</td>
+                        <td className="ef-cell-plate">
+                          {trip.placa ? <Plate code={trip.placa} uf={trip.uf} /> : '—'}
+                        </td>
+                        <td>
+                          <span
+                            className="ef-cell-truncate"
+                            title={`${trip.origem || '—'} → ${trip.destino || '—'}`}
+                          >
+                            {trip.origem || '—'} → {trip.destino || '—'}
+                          </span>
+                        </td>
+                        <td className="mono text-right font-semibold whitespace-nowrap">
+                          {formatCurrency(trip.faturamento)}
+                        </td>
+                        <td
+                          className="mono text-right font-semibold whitespace-nowrap"
+                          style={{ color: trip.saldo >= 0 ? 'var(--teal-ink)' : 'var(--red-ink)' }}
+                        >
+                          {formatCurrency(trip.saldo)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination
+                compact
+                page={activeTrips.pagination.page}
+                pageSize={activeTrips.pagination.pageSize}
+                totalItems={activeTrips.pagination.totalItems}
+                totalPages={activeTrips.pagination.totalPages}
+                pageSizeOptions={[15, 25, 50]}
+                onPageChange={setTripsPage}
+                onPageSizeChange={(next) => {
+                  setTripsPageSize(next);
+                  setTripsPage(1);
+                }}
+                isLoading={liveMode && tripsQuery.isFetching}
+                itemLabel="viagem"
+                itemLabelPlural="viagens"
+              />
+            </>
           )}
         </div>
       </div>
 
-      <div className="ef-fin-management"><span>Custos mensais recorrentes por veículo também entram neste controle.</span><Btn sm onClick={() => router.push('/custos-multas?aba=fixed')}>Gerenciar custos fixos <ChevronRight size={14}/></Btn></div>
+      {/* Atalho discreto para Custos Fixos */}
+      <div className="ef-fin-management">
+        <span>Custos mensais recorrentes por veículo também compõem esta central financeira.</span>
+        <Btn sm onClick={() => router.push('/custos-multas?aba=fixed')}>
+          Gerenciar custos fixos <ChevronRight size={14} />
+        </Btn>
+      </div>
 
+      {/* Modal de Detalhes */}
       {detailPayment && (
         <Modal title="Detalhes do pagamento" onClose={() => setDetailPayment(null)}>
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2"><Chip tone={TONE[detailPayment.tipo]}>{detailPayment.tipo}</Chip><Chip tone={detailPayment.pagoEm ? 'teal' : detailPayment.vencimento < localToday() ? 'red' : 'amber'}>{detailPayment.pagoEm ? 'Pago' : detailPayment.vencimento < localToday() ? 'Vencido' : 'Pendente'}</Chip></div>
-            <h4 className="ef-t16 font-semibold">{detailPayment.descricao}</h4>
-            {detailPayment.sub && <p className="ef-t13" style={{ color: 'var(--mute)' }}>{detailPayment.sub}</p>}
-            <div className="ef-trip-details-grid">
-              <div><small>Valor desta parcela</small><b className="mono">{formatCurrency(detailPayment.valor)}</b></div>
-              <div><small>Valor total</small><b className="mono">{formatCurrency(detailPayment.total)}</b></div>
-              <div><small>Vencimento</small><b>{formatDateBR(detailPayment.vencimento)}</b></div>
-              <div><small>Forma de pagamento</small><b>{detailPayment.forma === 'parcelado' ? `Parcela ${detailPayment.numParcela} de ${detailPayment.parcelas}` : 'À vista'}</b></div>
-              {detailPayment.pagoEm && <div><small>Pago em</small><b>{formatDateBR(detailPayment.pagoEm)}</b></div>}
+            <div className="flex flex-wrap items-center gap-2">
+              <Chip tone={TONE[detailPayment.tipo]}>{detailPayment.tipo}</Chip>
+              <Chip tone={detailPayment.pagoEm ? 'teal' : detailPayment.vencimento < localToday() ? 'red' : 'amber'}>
+                {detailPayment.pagoEm ? 'Pago' : detailPayment.vencimento < localToday() ? 'Vencido' : 'Pendente'}
+              </Chip>
             </div>
-            <div className="flex flex-wrap justify-end gap-2"><Btn onClick={() => setDetailPayment(null)}>Fechar</Btn>{canWriteFinance && !detailPayment.pagoEm && <Btn v="primary" onClick={() => { setDetailPayment(null); setConfirmPayment(detailPayment); }}>Marcar como pago</Btn>}</div>
+            <h4 className="ef-t16 font-semibold">{detailPayment.descricao}</h4>
+            {detailPayment.sub && (
+              <p className="ef-t13" style={{ color: 'var(--mute)' }}>
+                {detailPayment.sub}
+              </p>
+            )}
+            <div className="ef-trip-details-grid">
+              <div>
+                <small>Valor desta parcela</small>
+                <b className="mono">{formatCurrency(detailPayment.valor)}</b>
+              </div>
+              <div>
+                <small>Valor total</small>
+                <b className="mono">{formatCurrency(detailPayment.total)}</b>
+              </div>
+              <div>
+                <small>Vencimento</small>
+                <b>{formatDateBR(detailPayment.vencimento)}</b>
+              </div>
+              <div>
+                <small>Forma de pagamento</small>
+                <b>
+                  {detailPayment.forma === 'parcelado'
+                    ? `Parcela ${detailPayment.numParcela} de ${detailPayment.parcelas}`
+                    : 'À vista'}
+                </b>
+              </div>
+              {detailPayment.pagoEm && (
+                <div>
+                  <small>Pago em</small>
+                  <b>{formatDateBR(detailPayment.pagoEm)}</b>
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Btn onClick={() => setDetailPayment(null)}>Fechar</Btn>
+              {canWriteFinance && !detailPayment.pagoEm && (
+                <Btn
+                  v="primary"
+                  onClick={() => {
+                    setDetailPayment(null);
+                    setConfirmPayment(detailPayment);
+                  }}
+                >
+                  Marcar como pago
+                </Btn>
+              )}
+            </div>
           </div>
         </Modal>
       )}
 
-      {deletingConta && <ConfirmDialog title="Excluir conta a pagar?" description={`A conta “${deletingConta.descricao}”, de ${formatCurrency(deletingConta.valor)}, e todas as suas parcelas serão removidas. Se já houver pagamentos registrados, a exclusão poderá ser impedida.`} confirmLabel="Excluir conta" onCancel={() => setDeletingConta(null)} onConfirm={() => deleteConta(deletingConta.id)} />}
-      {confirmPayment && <ConfirmDialog title="Confirmar pagamento?" description={`Registrar ${formatCurrency(confirmPayment.valor)} como pago para “${confirmPayment.descricao}”? A data da baixa será a de hoje.`} variant="primary" confirmLabel="Confirmar pagamento" onCancel={closePayment} onConfirm={() => payItem(confirmPayment)} />}
+      {deletingConta && (
+        <ConfirmDialog
+          title="Excluir conta a pagar?"
+          description={`A conta “${deletingConta.descricao}”, de ${formatCurrency(deletingConta.valor)}, e todas as suas parcelas serão removidas. Se já houver pagamentos registrados, a exclusão poderá ser impedida.`}
+          confirmLabel="Excluir conta"
+          onCancel={() => setDeletingConta(null)}
+          onConfirm={() => deleteConta(deletingConta.id)}
+        />
+      )}
 
+      {confirmPayment && (
+        <ConfirmDialog
+          title="Confirmar pagamento?"
+          description={`Registrar ${formatCurrency(confirmPayment.valor)} como pago para “${confirmPayment.descricao}”? A data da baixa será a de hoje.`}
+          variant="primary"
+          confirmLabel="Confirmar pagamento"
+          onCancel={closePayment}
+          onConfirm={() => payItem(confirmPayment)}
+        />
+      )}
+
+      {/* Modal Editar plano de pagamento */}
       {payEdit && (
         <Modal title="Editar plano de pagamento" onClose={closePayEdit} wide>
           <form ref={payEditValidation.formRef} noValidate onSubmit={savePayEdit} className="space-y-3">
             <FormErrorBanner message={payEditValidation.formError} />
-            <div className="flex flex-wrap items-center gap-2"><Chip tone={TONE[payEdit.tipo]}>{payEdit.tipo}</Chip><b>{payEdit.descricao}</b></div>
-            <div className="ef-t13" style={{ color: 'var(--mute)' }}>Valor total: <b className="mono">{formatCurrency(payEdit.total)}</b></div>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Chip tone={TONE[payEdit.tipo]}>{payEdit.tipo}</Chip>
+              <b>{payEdit.descricao}</b>
+            </div>
+            <div className="ef-t13" style={{ color: 'var(--mute)' }}>
+              Valor total: <b className="mono">{formatCurrency(payEdit.total)}</b>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Field label="Condição de pagamento" error={payEditValidation.errorFor('forma')}>
                 <select
                   name="forma"
@@ -769,7 +1578,8 @@ export default function FinanceiroPage() {
                     payEditValidation.handleFieldChange('forma', next, ['parcelas']);
                   }}
                 >
-                  <option value="avista">À vista</option><option value="parcelado">Parcelado</option>
+                  <option value="avista">À vista</option>
+                  <option value="parcelado">Parcelado</option>
                 </select>
               </Field>
               <Field label="Meio de pagamento" error={payEditValidation.errorFor('meioPagamento')}>
@@ -784,7 +1594,13 @@ export default function FinanceiroPage() {
                     payEditValidation.handleFieldChange('meioPagamento', next);
                   }}
                 >
-                  <option>Boleto</option><option>Pix</option><option>Transferência</option><option>Débito automático</option><option>Cartão</option><option>Dinheiro</option><option>Outro</option>
+                  <option>Boleto</option>
+                  <option>Pix</option>
+                  <option>Transferência</option>
+                  <option>Débito automático</option>
+                  <option>Cartão</option>
+                  <option>Dinheiro</option>
+                  <option>Outro</option>
                 </select>
               </Field>
               <Field label="Quantidade de parcelas" error={payEditValidation.errorFor('parcelas')}>
@@ -827,9 +1643,21 @@ export default function FinanceiroPage() {
             </Field>
             {payForm.vencimento && Number(payEdit.total) > 0 && (
               <div className="rounded-lg p-3 ef-t12_5 space-y-1" style={{ background: 'var(--card2)', color: 'var(--ink2)' }}>
-                {splitInstallments(payEdit.total, payForm.forma === 'parcelado' ? Math.max(2, Math.min(48, Number(payForm.parcelas) || 2)) : 1).slice(0, 6).map((value, index, values) => (
-                  <div key={index} className="flex justify-between"><span>{values.length > 1 ? `Parcela ${index + 1}/${payForm.parcelas} · ${formatDateBR(addMonthsISO(payForm.vencimento, index))}` : `À vista · ${formatDateBR(payForm.vencimento)}`}</span><b className="mono">{formatCurrency(value)}</b></div>
-                ))}
+                {splitInstallments(
+                  payEdit.total,
+                  payForm.forma === 'parcelado' ? Math.max(2, Math.min(48, Number(payForm.parcelas) || 2)) : 1
+                )
+                  .slice(0, 6)
+                  .map((value, index, values) => (
+                    <div key={index} className="flex justify-between">
+                      <span>
+                        {values.length > 1
+                          ? `Parcela ${index + 1}/${payForm.parcelas} · ${formatDateBR(addMonthsISO(payForm.vencimento, index))}`
+                          : `À vista · ${formatDateBR(payForm.vencimento)}`}
+                      </span>
+                      <b className="mono">{formatCurrency(value)}</b>
+                    </div>
+                  ))}
               </div>
             )}
             <FormActions onCancel={closePayEdit} label="Salvar plano" v="primary" />
@@ -837,168 +1665,203 @@ export default function FinanceiroPage() {
         </Modal>
       )}
 
+      {/* Modal Lançar / Editar conta a pagar */}
       {contaAberta && (
         <Modal title={editingContaId ? 'Editar conta a pagar' : 'Lançar conta a pagar'} onClose={closeContaModal} wide>
-          <form ref={contaValidation.formRef} noValidate onSubmit={saveConta} className="space-y-3"><fieldset disabled={savingConta} className="space-y-3">
-            <FormErrorBanner message={contaValidation.formError} />
-            <Field label="Categoria" error={contaValidation.errorFor('tipo')}>
-              <select
-                name="tipo"
-                data-field="tipo"
-                className="inp"
-                value={contaForm.tipo}
-                onChange={(e) => {
-                  const next = { ...contaForm, tipo: e.target.value as TipoFinanceiro };
-                  setContaForm(next);
-                  contaValidation.handleFieldChange('tipo', next);
-                }}
-              >
-                {TIPOS_FINANCEIRO.filter((tipo) => tipo !== 'Custo Fixo').map((tipo) => <option key={tipo} value={tipo}>{tipo}</option>)}
-              </select>
-            </Field>
-            <Field label="Veículo (opcional)" error={contaValidation.errorFor('veiculoId')}>
-              <select
-                name="veiculoId"
-                data-field="veiculoId"
-                className="inp"
-                value={contaForm.veiculoId}
-                onChange={(e) => {
-                  const next = { ...contaForm, veiculoId: e.target.value };
-                  setContaForm(next);
-                  contaValidation.handleFieldChange('veiculoId', next);
-                }}
-              >
-                <option value="">Sem vínculo com veículo</option>
-                {vehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicle.placa} — {vehicle.modelo}</option>)}
-              </select>
-            </Field>
-            <Field label="Descrição da conta" error={contaValidation.errorFor('descricao')}>
-              <input
-                name="descricao"
-                data-field="descricao"
-                required
-                className="inp"
-                value={contaForm.descricao}
-                onBlur={() => contaValidation.handleFieldBlur('descricao', contaForm)}
-                onChange={(e) => {
-                  const next = { ...contaForm, descricao: e.target.value };
-                  setContaForm(next);
-                  contaValidation.handleFieldChange('descricao', next);
-                }}
-              />
-            </Field>
-            <Field label="Fornecedor / favorecido (opcional)" error={contaValidation.errorFor('fornecedor')}>
-              <input
-                name="fornecedor"
-                data-field="fornecedor"
-                className="inp"
-                value={contaForm.fornecedor}
-                onBlur={() => contaValidation.handleFieldBlur('fornecedor', contaForm)}
-                onChange={(e) => {
-                  const next = { ...contaForm, fornecedor: e.target.value };
-                  setContaForm(next);
-                  contaValidation.handleFieldChange('fornecedor', next);
-                }}
-              />
-            </Field>
-            <div className="grid grid-cols-3 gap-3">
-              <Field label="Valor total (R$)" error={contaValidation.errorFor('valor')}>
-                <input
-                  name="valor"
-                  data-field="valor"
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  required
-                  className="inp mono"
-                  value={contaForm.valor}
-                  onBlur={() => contaValidation.handleFieldBlur('valor', contaForm)}
-                  onChange={(e) => {
-                    const next = { ...contaForm, valor: e.target.value };
-                    setContaForm(next);
-                    contaValidation.handleFieldChange('valor', next);
-                  }}
-                />
-              </Field>
-              <Field label="Condição" error={contaValidation.errorFor('forma')}>
+          <form ref={contaValidation.formRef} noValidate onSubmit={saveConta} className="space-y-3">
+            <fieldset disabled={savingConta} className="space-y-3">
+              <FormErrorBanner message={contaValidation.formError} />
+              <Field label="Categoria" error={contaValidation.errorFor('tipo')}>
                 <select
-                  name="forma"
-                  data-field="forma"
+                  name="tipo"
+                  data-field="tipo"
                   className="inp"
-                  value={contaForm.forma}
+                  value={contaForm.tipo}
                   onChange={(e) => {
-                    const next = { ...contaForm, forma: e.target.value as 'avista' | 'parcelado' };
+                    const next = { ...contaForm, tipo: e.target.value as TipoFinanceiro };
                     setContaForm(next);
-                    contaValidation.handleFieldChange('forma', next, ['parcelas']);
+                    contaValidation.handleFieldChange('tipo', next);
                   }}
                 >
-                  <option value="avista">À vista</option><option value="parcelado">Parcelado</option>
+                  {TIPOS_FINANCEIRO.filter((tipo) => tipo !== 'Custo Fixo').map((tipo) => (
+                    <option key={tipo} value={tipo}>
+                      {tipo}
+                    </option>
+                  ))}
                 </select>
               </Field>
-              <Field label="Meio de pagamento" error={contaValidation.errorFor('meioPagamento')}>
+              <Field label="Veículo (opcional)" error={contaValidation.errorFor('veiculoId')}>
                 <select
-                  name="meioPagamento"
-                  data-field="meioPagamento"
+                  name="veiculoId"
+                  data-field="veiculoId"
                   className="inp"
-                  value={contaForm.meioPagamento}
+                  value={contaForm.veiculoId}
                   onChange={(e) => {
-                    const next = { ...contaForm, meioPagamento: e.target.value };
+                    const next = { ...contaForm, veiculoId: e.target.value };
                     setContaForm(next);
-                    contaValidation.handleFieldChange('meioPagamento', next);
+                    contaValidation.handleFieldChange('veiculoId', next);
                   }}
                 >
-                  <option>Boleto</option><option>Pix</option><option>Transferência</option><option>Débito automático</option><option>Cartão</option><option>Dinheiro</option><option>Outro</option>
+                  <option value="">Sem vínculo com veículo</option>
+                  {vehicles.map((vehicle) => (
+                    <option key={vehicle.id} value={vehicle.id}>
+                      {vehicle.placa} — {vehicle.modelo}
+                    </option>
+                  ))}
                 </select>
               </Field>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Quantidade de parcelas" error={contaValidation.errorFor('parcelas')}>
+              <Field label="Descrição da conta" error={contaValidation.errorFor('descricao')}>
                 <input
-                  name="parcelas"
-                  data-field="parcelas"
-                  type="number"
-                  min="2"
-                  max="48"
-                  disabled={contaForm.forma !== 'parcelado'}
-                  className="inp mono"
-                  value={contaForm.forma === 'parcelado' ? contaForm.parcelas : 1}
-                  onBlur={() => contaValidation.handleFieldBlur('parcelas', contaForm)}
-                  onChange={(e) => {
-                    const next = { ...contaForm, parcelas: e.target.value };
-                    setContaForm(next);
-                    contaValidation.handleFieldChange('parcelas', next);
-                  }}
-                />
-              </Field>
-              <Field
-                label={contaForm.forma === 'parcelado' ? 'Vencimento da 1ª parcela' : 'Vencimento'}
-                error={contaValidation.errorFor('vencimento')}
-              >
-                <input
-                  name="vencimento"
-                  data-field="vencimento"
-                  type="date"
+                  name="descricao"
+                  data-field="descricao"
                   required
                   className="inp"
-                  value={contaForm.vencimento}
-                  onBlur={() => contaValidation.handleFieldBlur('vencimento', contaForm)}
+                  value={contaForm.descricao}
+                  onBlur={() => contaValidation.handleFieldBlur('descricao', contaForm)}
                   onChange={(e) => {
-                    const next = { ...contaForm, vencimento: e.target.value };
+                    const next = { ...contaForm, descricao: e.target.value };
                     setContaForm(next);
-                    contaValidation.handleFieldChange('vencimento', next);
+                    contaValidation.handleFieldChange('descricao', next);
                   }}
                 />
               </Field>
-            </div>
-            {contaForm.vencimento && Number(contaForm.valor) > 0 && (
-              <div className="rounded-lg p-3 ef-t12_5 space-y-1" style={{ background: 'var(--card2)', color: 'var(--ink2)' }}>
-                {splitInstallments(Number(contaForm.valor), contaForm.forma === 'parcelado' ? Math.max(2, Math.min(48, Number(contaForm.parcelas) || 2)) : 1).slice(0, 6).map((value, index, values) => (
-                  <div key={index} className="flex justify-between"><span>{values.length > 1 ? `Parcela ${index + 1}/${contaForm.parcelas} · ${formatDateBR(addMonthsISO(contaForm.vencimento, index))}` : `À vista · ${formatDateBR(contaForm.vencimento)}`}</span><b className="mono">{formatCurrency(value)}</b></div>
-                ))}
+              <Field label="Fornecedor / favorecido (opcional)" error={contaValidation.errorFor('fornecedor')}>
+                <input
+                  name="fornecedor"
+                  data-field="fornecedor"
+                  className="inp"
+                  value={contaForm.fornecedor}
+                  onBlur={() => contaValidation.handleFieldBlur('fornecedor', contaForm)}
+                  onChange={(e) => {
+                    const next = { ...contaForm, fornecedor: e.target.value };
+                    setContaForm(next);
+                    contaValidation.handleFieldChange('fornecedor', next);
+                  }}
+                />
+              </Field>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <Field label="Valor total (R$)" error={contaValidation.errorFor('valor')}>
+                  <input
+                    name="valor"
+                    data-field="valor"
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    required
+                    className="inp mono"
+                    value={contaForm.valor}
+                    onBlur={() => contaValidation.handleFieldBlur('valor', contaForm)}
+                    onChange={(e) => {
+                      const next = { ...contaForm, valor: e.target.value };
+                      setContaForm(next);
+                      contaValidation.handleFieldChange('valor', next);
+                    }}
+                  />
+                </Field>
+                <Field label="Condição" error={contaValidation.errorFor('forma')}>
+                  <select
+                    name="forma"
+                    data-field="forma"
+                    className="inp"
+                    value={contaForm.forma}
+                    onChange={(e) => {
+                      const next = { ...contaForm, forma: e.target.value as 'avista' | 'parcelado' };
+                      setContaForm(next);
+                      contaValidation.handleFieldChange('forma', next, ['parcelas']);
+                    }}
+                  >
+                    <option value="avista">À vista</option>
+                    <option value="parcelado">Parcelado</option>
+                  </select>
+                </Field>
+                <Field label="Meio de pagamento" error={contaValidation.errorFor('meioPagamento')}>
+                  <select
+                    name="meioPagamento"
+                    data-field="meioPagamento"
+                    className="inp"
+                    value={contaForm.meioPagamento}
+                    onChange={(e) => {
+                      const next = { ...contaForm, meioPagamento: e.target.value };
+                      setContaForm(next);
+                      contaValidation.handleFieldChange('meioPagamento', next);
+                    }}
+                  >
+                    <option>Boleto</option>
+                    <option>Pix</option>
+                    <option>Transferência</option>
+                    <option>Débito automático</option>
+                    <option>Cartão</option>
+                    <option>Dinheiro</option>
+                    <option>Outro</option>
+                  </select>
+                </Field>
               </div>
-            )}
-            <FormActions loading={savingConta} onCancel={closeContaModal} label={editingContaId ? 'Salvar alterações' : 'Salvar conta'} v="primary" />
-          </fieldset></form>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Field label="Quantidade de parcelas" error={contaValidation.errorFor('parcelas')}>
+                  <input
+                    name="parcelas"
+                    data-field="parcelas"
+                    type="number"
+                    min="2"
+                    max="48"
+                    disabled={contaForm.forma !== 'parcelado'}
+                    className="inp mono"
+                    value={contaForm.forma === 'parcelado' ? contaForm.parcelas : 1}
+                    onBlur={() => contaValidation.handleFieldBlur('parcelas', contaForm)}
+                    onChange={(e) => {
+                      const next = { ...contaForm, parcelas: e.target.value };
+                      setContaForm(next);
+                      contaValidation.handleFieldChange('parcelas', next);
+                    }}
+                  />
+                </Field>
+                <Field
+                  label={contaForm.forma === 'parcelado' ? 'Vencimento da 1ª parcela' : 'Vencimento'}
+                  error={contaValidation.errorFor('vencimento')}
+                >
+                  <input
+                    name="vencimento"
+                    data-field="vencimento"
+                    type="date"
+                    required
+                    className="inp"
+                    value={contaForm.vencimento}
+                    onBlur={() => contaValidation.handleFieldBlur('vencimento', contaForm)}
+                    onChange={(e) => {
+                      const next = { ...contaForm, vencimento: e.target.value };
+                      setContaForm(next);
+                      contaValidation.handleFieldChange('vencimento', next);
+                    }}
+                  />
+                </Field>
+              </div>
+              {contaForm.vencimento && Number(contaForm.valor) > 0 && (
+                <div className="rounded-lg p-3 ef-t12_5 space-y-1" style={{ background: 'var(--card2)', color: 'var(--ink2)' }}>
+                  {splitInstallments(
+                    Number(contaForm.valor),
+                    contaForm.forma === 'parcelado' ? Math.max(2, Math.min(48, Number(contaForm.parcelas) || 2)) : 1
+                  )
+                    .slice(0, 6)
+                    .map((value, index, values) => (
+                      <div key={index} className="flex justify-between">
+                        <span>
+                          {values.length > 1
+                            ? `Parcela ${index + 1}/${contaForm.parcelas} · ${formatDateBR(addMonthsISO(contaForm.vencimento, index))}`
+                            : `À vista · ${formatDateBR(contaForm.vencimento)}`}
+                        </span>
+                        <b className="mono">{formatCurrency(value)}</b>
+                      </div>
+                    ))}
+                </div>
+              )}
+              <FormActions
+                loading={savingConta}
+                onCancel={closeContaModal}
+                label={editingContaId ? 'Salvar alterações' : 'Salvar conta'}
+                v="primary"
+              />
+            </fieldset>
+          </form>
         </Modal>
       )}
     </div>

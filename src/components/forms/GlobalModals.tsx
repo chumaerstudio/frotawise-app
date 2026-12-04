@@ -29,7 +29,10 @@ import {
 } from '@/services/pneuKmService';
 import { getVeiculoStatusTone } from '@/services/statusTones';
 import { sincronizarDespesaAbastecimento } from '@/services/viagensService';
-import { formatDateShort } from '@/services/financeiroLocal';
+import { formatDateBR } from '@/services/financeiroLocal';
+import { useCachedQuery } from '@/hooks/useCachedQuery';
+import { CACHE_TTL_MS } from '@/lib/queryCache';
+import { fetchVeiculoHistorico } from '@/services/paginatedApi';
 import {
   ehNic,
   gerarCodigoMulta,
@@ -52,6 +55,7 @@ import {
   FormActions,
   FormErrorBanner,
   Modal,
+  Pagination,
   Plate,
   SectionHead,
 } from '@/components/ui';
@@ -133,8 +137,15 @@ export const GlobalModals: React.FC = () => {
     editingFuelId,
     setEditingFuelId,
     syncOdometers,
-    liveMode, runLiveMutation,
+    liveMode, ensureFullDataLoaded, runLiveMutation,
   } = useEstoquePneus();
+
+  useEffect(() => {
+    if (liveMode && (showFuelModal || showFineModal || showMaintenanceModal)) {
+      void ensureFullDataLoaded().catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveMode, showFuelModal, showFineModal, showMaintenanceModal]);
   const presentVehicle = usePresence(showVehicleModal, 160);
   const presentTire = usePresence(showTireModal, 160);
   const presentMaintenance = usePresence(showMaintenanceModal, 160);
@@ -159,8 +170,30 @@ export const GlobalModals: React.FC = () => {
   const [actionMovId, setActionMovId] = useState('');
   const movimentosEnviados = useRef(new Set<string>());
   const [historyEdit, setHistoryEdit] = useState<{ id: string; kmFinal: string } | null>(null);
+  const [historyPage, setHistoryPage] = useState(1);
   const [vehicleDetailFilter, setVehicleDetailFilter] = useState<'all' | 'm' | 'f' | 'a' | 'v'>('all');
-  useEffect(() => { setVehicleDetailFilter('all'); }, [detailVehicleId]);
+  const [vehicleDetailPage, setVehicleDetailPage] = useState(1);
+  useEffect(() => {
+    setVehicleDetailFilter('all');
+    setVehicleDetailPage(1);
+  }, [detailVehicleId]);
+  useEffect(() => {
+    setVehicleDetailPage(1);
+  }, [vehicleDetailFilter]);
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [historyModalTire?.id]);
+
+  const vehicleHistoryQuery = useCachedQuery({
+    resource: `veiculos:historico:${detailVehicleId ?? ''}`,
+    params: { tipo: vehicleDetailFilter, page: vehicleDetailPage, pageSize: 15 },
+    domains: ['vehicles', 'tires', 'maintenances', 'fines', 'fuelings', 'trips'],
+    staleTimeMs: CACHE_TTL_MS.operational,
+    enabled: Boolean(liveMode && detailVehicleId),
+    fetcher: (signal) =>
+      fetchVeiculoHistorico(detailVehicleId!, { tipo: vehicleDetailFilter, page: vehicleDetailPage, pageSize: 15 }, signal),
+    errorFallback: 'Não foi possível carregar o histórico deste veículo.',
+  });
 
   type TireActionDraft = {
     actionKmInput: string;
@@ -1029,7 +1062,7 @@ export const GlobalModals: React.FC = () => {
   const handleCreateVehicle = (e: React.FormEvent) => {
     e.preventDefault();
     if (liveMode && companyLimitReached) {
-      const msg = 'A capacidade de veículos contratada pela empresa foi atingida.';
+      const msg = `Você atingiu o limite de ${companyVehicleLimit} veículos contratados. Para cadastrar mais equipamentos, entre em contato com a equipe FrotaWise.`;
       vehicleValidation.setFormError(msg);
       showToast(msg, 'error');
       return;
@@ -1741,46 +1774,98 @@ export const GlobalModals: React.FC = () => {
   };
 
   const renderVehicleDrawer = () => {
-    const v = vehicles.find((x) => x.id === detailVehicleId);
+    const v =
+      vehicles.find((x) => x.id === detailVehicleId) ||
+      (liveMode && vehicleHistoryQuery.data?.veiculo.id === detailVehicleId ? vehicleHistoryQuery.data.veiculo : undefined);
     if (!v) return null;
     const close = () => setDetailVehicleId(null);
     const chassisLayout = getVehicleChassisSlots(v.eixos, v.categoria);
     const totalSlots = chassisLayout.axles.reduce((sum, ax) => sum + ax.leftSlots.length + ax.rightSlots.length, 0);
-    const mountedTires = tires.filter((t) => t.veiculoAtualId === v.id);
+    const mountedTires =
+      liveMode && vehicleHistoryQuery.data?.veiculo.id === v.id
+        ? vehicleHistoryQuery.data.pneusMontados
+        : tires.filter((t) => t.veiculoAtualId === v.id);
     const filled = mountedTires.filter((t) => t.posicaoAtual !== 'ESTEPE-1').length;
     const occ = Math.min(100, Math.round((filled / totalSlots) * 100));
-    const events = [
-      ...maintenances
-        .filter((m) => m.veiculoId === v.id)
-        .map((m) => ({
-          k: 'm',
-          id: m.id,
-          data: m.data,
-          titulo: `${m.tipo} · ${m.osNumero}`,
-          texto: `${m.categoria ? formatMaintenanceCategory(m.categoria) + ' · ' : ''}${
-            m.km ? formatNumber(m.km) + ' km · ' : ''
-          }${m.descricao}`,
-          valor: m.valor,
-        })),
-      ...fines
-        .filter((f) => f.veiculoId === v.id)
-        .map((f) => ({
-          k: 'f',
-          id: f.id,
-          data: f.data,
-          titulo: `Multa · ${f.status}`,
-          texto: f.motivo,
-          valor: f.valor,
-        })),
-      ...fuelings
-        .filter(f => f.veiculoId === v.id)
-        .map(f => ({ k: 'a', id: `a-${f.id}`, data: f.data, titulo: `Abastecimento · ${f.tipo}`, texto: `${formatDec(f.litros)} L · ${f.fornecedor || 'Fornecedor não informado'}`, valor: f.valorTotal })),
-      ...trips
-        .filter(t => t.veiculoId === v.id)
-        .map(t => ({ k: 'v', id: `v-${t.id}`, data: t.data, titulo: `Viagem nº ${t.numero}`, texto: [t.origem, t.destino].filter(Boolean).join(' → ') || 'Trecho não informado', valor: 0 })),
-    ].sort((a, b) => String(b.data).localeCompare(String(a.data)));
-    const total = events.filter(e => e.k !== 'v').reduce((a, e) => a + Number(e.valor || 0), 0);
-    const filteredEvents = vehicleDetailFilter === 'all' ? events : events.filter(e => e.k === vehicleDetailFilter);
+
+    const demoEvents = liveMode
+      ? []
+      : [
+          ...maintenances
+            .filter((m) => m.veiculoId === v.id)
+            .map((m) => ({
+              k: 'm' as const,
+              id: m.id,
+              data: m.data,
+              titulo: `${m.tipo} · ${m.osNumero}`,
+              texto: `${m.categoria ? formatMaintenanceCategory(m.categoria) + ' · ' : ''}${
+                m.km ? formatNumber(m.km) + ' km · ' : ''
+              }${m.descricao}`,
+              valor: m.valor,
+            })),
+          ...fines
+            .filter((f) => f.veiculoId === v.id)
+            .map((f) => ({
+              k: 'f' as const,
+              id: f.id,
+              data: f.data,
+              titulo: `Multa · ${f.status}`,
+              texto: f.motivo,
+              valor: f.valor,
+            })),
+          ...fuelings
+            .filter((f) => f.veiculoId === v.id)
+            .map((f) => ({
+              k: 'a' as const,
+              id: `a-${f.id}`,
+              data: f.data,
+              titulo: `Abastecimento · ${f.tipo}`,
+              texto: `${formatDec(f.litros)} L · ${f.fornecedor || 'Fornecedor não informado'}`,
+              valor: f.valorTotal,
+            })),
+          ...trips
+            .filter((t) => t.veiculoId === v.id)
+            .map((t) => ({
+              k: 'v' as const,
+              id: `v-${t.id}`,
+              data: t.data,
+              titulo: `Viagem nº ${t.numero}`,
+              texto: [t.origem, t.destino].filter(Boolean).join(' → ') || 'Trecho não informado',
+              valor: 0,
+            })),
+        ].sort((a, b) => String(b.data).localeCompare(String(a.data)));
+
+    const demoFiltered =
+      vehicleDetailFilter === 'all' ? demoEvents : demoEvents.filter((e) => e.k === vehicleDetailFilter);
+    const demoTotalPages = Math.max(1, Math.ceil(demoFiltered.length / 15));
+    const safeDemoPage = Math.min(vehicleDetailPage, demoTotalPages);
+
+    const total =
+      liveMode && vehicleHistoryQuery.data
+        ? vehicleHistoryQuery.data.summary.totalGastos
+        : demoEvents.filter((e) => e.k !== 'v').reduce((a, e) => a + Number(e.valor || 0), 0);
+
+    const visibleEvents = liveMode
+      ? (vehicleHistoryQuery.data?.items ?? [])
+      : demoFiltered.slice((safeDemoPage - 1) * 15, safeDemoPage * 15);
+
+    const drawerPagination = liveMode
+      ? (vehicleHistoryQuery.data?.pagination ?? {
+          page: vehicleDetailPage,
+          pageSize: 15,
+          totalItems: 0,
+          totalPages: 1,
+          hasNext: false,
+          hasPrev: false,
+        })
+      : {
+          page: safeDemoPage,
+          pageSize: 15,
+          totalItems: demoFiltered.length,
+          totalPages: demoTotalPages,
+          hasNext: safeDemoPage < demoTotalPages,
+          hasPrev: safeDemoPage > 1,
+        };
 
     return (
       <Drawer onClose={close}>
@@ -1911,38 +1996,93 @@ export const GlobalModals: React.FC = () => {
             )}
           </div>
 
-          <div className="card p-5">
-            <h3 className="ef-t16 font-semibold mb-1">Histórico do veículo</h3>
-            <p className="ef-t12 mb-3" style={{color:'var(--mute)'}}>Abastecimentos, viagens, manutenções e multas relacionados à placa.</p>
-            <div className="ef-vehicle-filter-tabs" aria-label="Filtrar histórico do veículo">{([['all','Tudo'],['m','Manutenções'],['a','Abastecimentos'],['v','Viagens'],['f','Multas']] as const).map(([key,label]) => <button type="button" key={key} className={vehicleDetailFilter === key ? 'is-active' : ''} aria-pressed={vehicleDetailFilter === key} onClick={() => setVehicleDetailFilter(key)}>{label}</button>)}</div>
-            {filteredEvents.length === 0 ? (
-              <div className="ef-t13" style={{ color: 'var(--mute)' }}>
-                Nenhum registro encontrado neste filtro.
-              </div>
-            ) : (
-              <ol className="relative ef-ml1_5" style={{ borderLeft: '2px solid var(--line)' }}>
-                {filteredEvents.slice(0, 30).map((e) => (
-                  <li key={e.id} className="pl-4 pb-4 relative">
-                    <i
-                      className="absolute top-1 w-3 h-3 rounded-full"
-                      style={{
-                        left: -7,
-                        background: e.k === 'f' ? 'var(--red)' : e.k === 'a' ? 'var(--blue)' : e.k === 'v' ? 'var(--amber)' : 'var(--teal)',
-                        boxShadow: '0 0 0 3px var(--card)',
-                      }}
-                    />
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="ef-t13 font-semibold">{e.titulo}</div>
-                        <div className="ef-t12_5" style={{ color: 'var(--mute)' }}>
-                          {formatDateShort(e.data)} · {e.texto}
-                        </div>
-                      </div>
-                      {e.k !== 'v' && <span className="mono ef-t12_5 font-bold shrink-0">{formatCurrency(e.valor)}</span>}
-                    </div>
-                  </li>
+          <div className="card overflow-hidden">
+            <div className="p-5 pb-3">
+              <h3 className="ef-t16 font-semibold mb-1">Histórico do veículo</h3>
+              <p className="ef-t12 mb-3" style={{ color: 'var(--mute)' }}>
+                Abastecimentos, viagens, manutenções e multas relacionados à placa.
+              </p>
+              <div className="ef-vehicle-filter-tabs" aria-label="Filtrar histórico do veículo">
+                {(
+                  [
+                    ['all', 'Tudo'],
+                    ['m', 'Manutenções'],
+                    ['a', 'Abastecimentos'],
+                    ['v', 'Viagens'],
+                    ['f', 'Multas'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    type="button"
+                    key={key}
+                    className={vehicleDetailFilter === key ? 'is-active' : ''}
+                    aria-pressed={vehicleDetailFilter === key}
+                    onClick={() => setVehicleDetailFilter(key)}
+                  >
+                    {label}
+                  </button>
                 ))}
-              </ol>
+              </div>
+              {liveMode && vehicleHistoryQuery.isLoading && !vehicleHistoryQuery.data ? (
+                <div className="ef-t13 py-4" style={{ color: 'var(--mute)' }}>
+                  Carregando histórico do veículo…
+                </div>
+              ) : liveMode && vehicleHistoryQuery.error ? (
+                <div className="ef-t13 py-3" style={{ color: 'var(--red)' }}>
+                  {vehicleHistoryQuery.error}
+                </div>
+              ) : visibleEvents.length === 0 ? (
+                <div className="ef-t13 py-2" style={{ color: 'var(--mute)' }}>
+                  Nenhum registro encontrado neste filtro.
+                </div>
+              ) : (
+                <ol className="relative ef-ml1_5" style={{ borderLeft: '2px solid var(--line)' }}>
+                  {visibleEvents.map((e) => (
+                    <li key={e.id} className="pl-4 pb-4 relative">
+                      <i
+                        className="absolute top-1 w-3 h-3 rounded-full"
+                        style={{
+                          left: -7,
+                          background:
+                            e.k === 'f'
+                              ? 'var(--red)'
+                              : e.k === 'a'
+                                ? 'var(--blue)'
+                                : e.k === 'v'
+                                  ? 'var(--amber)'
+                                  : 'var(--teal)',
+                          boxShadow: '0 0 0 3px var(--card)',
+                        }}
+                      />
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="ef-t13 font-semibold">{e.titulo}</div>
+                          <div className="ef-t12_5" style={{ color: 'var(--mute)' }}>
+                            {formatDateBR(e.data)} · {e.texto}
+                          </div>
+                        </div>
+                        {e.k !== 'v' && (
+                          <span className="mono ef-t12_5 font-bold shrink-0">{formatCurrency(e.valor)}</span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+            {drawerPagination.totalItems > 15 && (
+              <Pagination
+                compact
+                page={drawerPagination.page}
+                pageSize={15}
+                totalItems={drawerPagination.totalItems}
+                totalPages={drawerPagination.totalPages}
+                pageSizeOptions={[15]}
+                onPageChange={setVehicleDetailPage}
+                isLoading={liveMode && vehicleHistoryQuery.isFetching}
+                itemLabel="evento"
+                itemLabelPlural="eventos"
+              />
             )}
           </div>
 
@@ -2240,6 +2380,11 @@ export const GlobalModals: React.FC = () => {
         // para KM, status e cor refletirem a última movimentação.
         const hTire = tires.find((x) => x.id === historyModalTire.id) ?? historyModalTire;
         const ultimaEditavel = ultimaMovimentacaoEditavel(hTire);
+        const allHistory = [...(hTire.historicoVeiculos || [])].reverse();
+        const histPageSize = 15;
+        const histTotalPages = Math.max(1, Math.ceil(allHistory.length / histPageSize));
+        const safeHistPage = Math.min(historyPage, histTotalPages);
+        const visibleHistory = allHistory.slice((safeHistPage - 1) * histPageSize, safeHistPage * histPageSize);
         return (
         <Modal
           wide
@@ -2249,24 +2394,25 @@ export const GlobalModals: React.FC = () => {
             setHistoryModalTire(null);
           }}
         >
-          <div className="flex items-center gap-2 mb-3 ef-t13">
+          <div className="flex items-center gap-2 mb-3 ef-t13 flex-wrap">
             <span className="inline-flex items-center rounded-lg px-2.5 py-1 ef-t12 font-semibold text-white" style={{ background: getTireRecapStyle(hTire.recapagens).c }}>{hTire.classificacao} · {getTireRecapStyle(hTire.recapagens).label}</span>
             <span style={{ color: 'var(--mute)' }}>
               KM acumulado do pneu = soma das movimentações válidas abaixo
             </span>
           </div>
-          {(hTire.historicoVeiculos || []).length === 0 ? (
+          {allHistory.length === 0 ? (
             <Empty
               icon={History}
               title="Sem histórico"
               text="Este pneu ainda não rodou em nenhum veículo."
             />
           ) : (
+            <>
             <ol
               className="relative ml-2 max-h-80 overflow-y-auto"
               style={{ borderLeft: '2px solid var(--line)' }}
             >
-              {[...hTire.historicoVeiculos].reverse().map((h) => (
+              {visibleHistory.map((h) => (
                 <li key={h.id} className="pl-5 pb-5 relative" style={h.cancelada ? { opacity: 0.55 } : undefined}>
                   <i
                     className="absolute top-1 w-3 h-3 rounded-full"
@@ -2281,7 +2427,7 @@ export const GlobalModals: React.FC = () => {
                       <span className="mono font-bold">{h.placa}</span>{' '}
                       <span style={{ color: 'var(--ink2)' }}>· {h.modelo}</span>
                       <div className="ef-t12_5" style={{ color: 'var(--mute)' }}>
-                        {h.data} · {h.obs}
+                        {formatDateBR(h.data)} · {h.obs}
                         {h.tipo ? ` · ${h.tipo === 'AddKm' ? 'Lançamento de KM' : h.tipo}` : ''}
                       </div>
                       {h.kmInicial !== undefined && h.kmFinal !== undefined && (
@@ -2361,6 +2507,22 @@ export const GlobalModals: React.FC = () => {
                 </li>
               ))}
             </ol>
+            {allHistory.length > histPageSize && (
+              <div className="mt-2">
+                <Pagination
+                  compact
+                  page={safeHistPage}
+                  pageSize={histPageSize}
+                  totalItems={allHistory.length}
+                  totalPages={histTotalPages}
+                  pageSizeOptions={[histPageSize]}
+                  onPageChange={setHistoryPage}
+                  itemLabel="movimentação"
+                  itemLabelPlural="movimentações"
+                />
+              </div>
+            )}
+            </>
           )}
           {(hTire.reformas || []).length > 0 && (
             <div className="mt-4 pt-4" style={{ borderTop: '1px solid var(--line)' }}>
@@ -2370,7 +2532,7 @@ export const GlobalModals: React.FC = () => {
                   <div>
                     <b>{r.ciclo}ª recapagem</b> · banda {r.tipoBanda || '—'}
                     <div className="ef-t12_5" style={{ color: 'var(--mute)' }}>
-                      {r.data} · {r.fornecedor || 'Fornecedor não informado'}
+                      {formatDateBR(r.data)} · {r.fornecedor || 'Fornecedor não informado'}
                     </div>
                   </div>
                   <span className="mono font-bold shrink-0">{formatCurrency(r.valor)}</span>
@@ -2399,7 +2561,7 @@ export const GlobalModals: React.FC = () => {
                 }}
               >
                 {companyLimitReached
-                  ? `Capacidade da empresa atingida (${companyVehicleCount}/${companyVehicleLimit} veículos). Entre em contato com a equipe FrotaWise para ampliar o limite.`
+                  ? `Você atingiu o limite de ${companyVehicleLimit} veículos contratados. Para cadastrar mais equipamentos, entre em contato com a equipe FrotaWise.`
                   : `Capacidade da empresa: ${companyVehicleCount} de ${companyVehicleLimit} veículos cadastrados.`}
               </div>
             )}

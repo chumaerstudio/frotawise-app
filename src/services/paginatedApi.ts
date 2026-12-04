@@ -115,7 +115,8 @@ export interface ChassisStateResponse {
 }
 
 export interface ChassisBatchOperationPayload {
-  tipo: 'Mount' | 'Estocar';
+  tipo: 'Mount' | 'Estocar' | 'Move';
+  fromPosicao?: string;
   expectedKmTotal?: number;
   pneuId: string;
   posicao?: string | null;

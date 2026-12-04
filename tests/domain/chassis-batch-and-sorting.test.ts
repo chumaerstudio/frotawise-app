@@ -10,6 +10,7 @@ import {
   computeChassisDraftView,
   extractBatchConflicts,
   stageMountInDraft,
+  stageMoveInDraft,
   stageUnmountInDraft,
   undoDraftOp,
   type ChassisDraftOp,
@@ -103,9 +104,10 @@ describe('Montagem em lote no chassi — rascunho local, substituição, desfaze
       ops = res.nextOps;
     }
 
-    // Tentar montar o mesmo pneu em outra posição deve falhar
+    // Reposicionar o mesmo pneu mantém uma única operação no rascunho
     const dup = stageMountInDraft(ops, [], available[0], 'ESTEPE-1', 'Caminhão Truck');
-    expect(dup.error).toContain('#101');
+    expect(dup.error).toBeUndefined();
+    expect(dup.nextOps.filter(op => op.pneuId === available[0].id)).toHaveLength(1);
     expect(dup.nextOps).toHaveLength(10);
 
     const view = computeChassisDraftView([], available, ops, 'veh-1', 'Caminhão Truck');
@@ -197,4 +199,26 @@ it('preserves individual kilometers and observations in a batch', () => {
   expect(() => buildChassisBatchPayload('v', 'r', 9000, [{
     id: 'op', tipo: 'Mount', pneuId: tire.id, pneu: tire, posicao: '1E', kmFinal: 199,
   }])).toThrow();
+});
+
+
+describe('rodízio em lote', () => {
+  const source = makeTire({ id: 's', fogo: '1', veiculoAtualId: 'v', posicaoAtual: 'E1-DIR', classificacao: 'Rodando' });
+  const target = makeTire({ id: 't', fogo: '2', veiculoAtualId: 'v', posicaoAtual: 'E1-ESQ', classificacao: 'Rodando' });
+  it.each(['E1-ESQ', 'E2-DE', 'E1-DIR'])('preserva uma operação por pneu ao mover para %s', slot => {
+    const first = stageMoveInDraft([], [source], source, 'E2-DI').nextOps;
+    const repeated = stageMoveInDraft(first, [source], source, slot).nextOps;
+    expect(repeated).toHaveLength(1);
+    expect(repeated[0]).toMatchObject({ tipo: 'Move', fromPosicao: 'E1-DIR', posicao: slot });
+    expect(buildChassisBatchPayload('v', 'rev', 1000, repeated).operacoes[0]).toMatchObject({ tipo: 'Move', fromPosicao: 'E1-DIR', posicao: slot });
+  });
+  it('troca duas posições e desfaz suas dependências sem colisões', () => {
+    const result = stageMoveInDraft([], [source, target], source, target.posicaoAtual).nextOps;
+    expect(result).toHaveLength(2);
+    const view = computeChassisDraftView([source, target], [], result, 'v');
+    expect(view.effectiveMounted.find(t => t.id === source.id)?.posicaoAtual).toBe(target.posicaoAtual);
+    expect(view.effectiveMounted.find(t => t.id === target.id)?.posicaoAtual).toBe(source.posicaoAtual);
+    expect(undoDraftOp(result, result[0].id)).toHaveLength(0);
+    expect(stageUnmountInDraft(result, [source, target], source).filter(op => op.pneuId === source.id)).toHaveLength(1);
+  });
 });

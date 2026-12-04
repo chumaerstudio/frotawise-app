@@ -158,3 +158,55 @@ test('retirada apresenta a distância automática sem requisitar uma operação 
   await expect(page.locator('.ef-batch-item-pill')).toHaveCount(1);
   expect(individualWrites).toBe(0);
 });
+
+
+test('rodízio local usa Move, preserva os formulários e persiste após recarga', async ({ page, baseURL }, info) => {
+  const { vehicle, tires } = await fixture(page, baseURL!);
+  vehicle.kmAtual = 211573;
+  let mounted = tires.slice(0, 2).map((tire, index) => ({ ...tire, kmTotal: 0, veiculoAtualId: vehicle.id,
+    classificacao: 'Rodando', posicaoAtual: index ? 'E1-ESQ' : 'E1-DIR', hodometroInstalacaoKm: 201573,
+    historicoVeiculos: [{ id: 'mount-' + index, tipo: 'Mount', veiculoId: vehicle.id, hodometroInstalacaoKm: 201573,
+      kmVeiculo: 201573, kmRodados: 0 }] }));
+  await page.route('**/api/pneus/chassi/**', route => route.fulfill({ json: { veiculo: vehicle, chassisRevision: 'base', montados: mounted, disponiveis: [] } }));
+  let saves = 0;
+  await page.route('**/api/pneus/montagem-lote', async route => {
+    saves++;
+    const body = route.request().postDataJSON();
+    expect(body.operacoes).toHaveLength(2);
+    expect(body.operacoes.every((op: { tipo: string }) => op.tipo === 'Move')).toBe(true);
+    mounted = mounted.map(tire => ({ ...tire, posicaoAtual: body.operacoes.find((op: { pneuId: string }) => op.pneuId === tire.id).posicao, kmTotal: 10000 }));
+    await route.fulfill({ json: { veiculo: vehicle, chassisRevision: 'saved', pneusAtualizados: mounted, totalOperacoes: 2 } });
+  });
+  const tire = (fogo: string) => page.locator('.ef-chassis-preview .tire').filter({ has: page.locator('b', { hasText: new RegExp('^' + fogo + '$') }) });
+  const move = async (slot: string) => {
+    await tire('1').click();
+    await page.getByRole('button', { name: /^Posição vaga:/ }).filter({ hasText: slot }).click();
+    const modal = page.getByRole('dialog');
+    await expect(modal.getByRole('heading', { name: /Mover/ })).toBeVisible();
+    await modal.locator('[name="actionObsInput"]').fill('Rodízio conferido');
+    await modal.getByRole('button', { name: 'Confirmar', exact: true }).click();
+  };
+  await page.goto('/pneus');
+  await move('E2-DE');
+  await expect(page.locator('.ef-batch-item-pill')).toContainText('Mover');
+  await page.getByRole('button', { name: 'Cancelar alterações', exact: true }).click();
+  await expect(page.locator('.ef-batch-item-pill')).toHaveCount(0);
+  await move('E2-DE');
+  await move('E2-DI');
+  await expect(page.locator('.ef-batch-item-pill')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Editar movimentação do pneu #1', exact: true }).click();
+  await expect(page.locator('[name="actionObsInput"]')).toHaveValue('Rodízio conferido');
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await tire('1').click();
+  await tire('2').click();
+  await page.getByRole('dialog').getByRole('button', { name: /Confirmar/ }).click();
+  await expect(page.locator('.ef-batch-item-pill')).toHaveCount(2);
+  await expect(page.locator('.ef-batch-item-pill').first()).toContainText('Trocar posições');
+  expect(saves).toBe(0);
+  await page.screenshot({ path: info.outputPath('rodizio-rascunho.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: 'Salvar configuração', exact: true }).click();
+  await expect.poll(() => saves).toBe(1);
+  await expect(page.locator('.ef-batch-item-pill')).toHaveCount(0);
+  await page.reload();
+  await expect(tire('1')).toContainText('10.000 km');
+});

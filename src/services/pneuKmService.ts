@@ -15,6 +15,7 @@ import type { HistoricoPneu, Pneu, TipoOperacaoPneu } from '@/types/frotawise';
 
 export const TIPOS_MOVIMENTACAO: ReadonlySet<string> = new Set<TipoOperacaoPneu>([
   'Mount',
+  'Move',
   'Estocar',
   'Recapar',
   'Sucatear',
@@ -110,7 +111,7 @@ export function registrarMovimentacao(
   }
   const kmInicial = kmInicialDaProximaMovimentacao(tire);
   const calc = calcularMovimentacaoComRodagem(tire, input.kmFinal, input.kmVeiculo ?? 0,
-    ['Estocar', 'Recapar', 'Sucatear'].includes(input.tipo));
+    ['Move', 'Estocar', 'Recapar', 'Sucatear'].includes(input.tipo));
   if (!calc.ok) return { tire, erro: calc.erro };
 
   const entrada: HistoricoPneu = {

@@ -424,7 +424,7 @@ export const TireChip: React.FC<{
           className="ef-tire-draft-tag"
           style={hasConflict ? { background: 'var(--red)', color: '#fff' } : undefined}
         >
-          {hasConflict ? 'Conflito' : 'Novo'}
+          {hasConflict ? 'Conflito' : 'Pendente'}
         </span>
       )}
       {chassis ? (

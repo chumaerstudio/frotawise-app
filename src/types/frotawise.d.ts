@@ -3,6 +3,7 @@ export type StatusVeiculo = 'Ativo' | 'Manutencao' | 'Inativo' | 'Operando' | 'M
 export type ClassificacaoPneu = 'Rodando' | 'Estocar' | 'Recapar' | 'Sucatear';
 
 export type TipoOperacaoPneu =
+  | 'Move'
   | 'Mount'
   | 'Estocar'
   | 'Recapar'

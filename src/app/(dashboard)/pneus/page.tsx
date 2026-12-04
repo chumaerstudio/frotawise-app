@@ -69,6 +69,7 @@ import {
   computeChassisDraftView,
   extractBatchConflicts,
   stageMountInDraft,
+  stageMoveInDraft,
   stageUnmountInDraft,
   undoDraftOp,
   type ChassisDraftOp,
@@ -117,13 +118,8 @@ export default function PneusHubPage() {
     handleDeleteTire,
     setTires,
     setVehicles,
-    fuelings,
-    maintenances,
-    trips,
-    syncOdometers,
     showToast,
     liveMode,
-    runLiveMutation,
     invalidateCacheDomains,
   } = useEstoquePneus();
 
@@ -397,14 +393,15 @@ export default function PneusHubPage() {
     setTireHubSubTab(nextTab);
   };
 
-  const reviewOperations = (ops: ChassisDraftOp[], pending = ops.filter(op => !draftOps.some(old => old.id === op.id)), revalidatedRevision?: string) => {
+  const reviewOperations = (ops: ChassisDraftOp[], pending = ops.filter(op => !draftOps.includes(op)), revalidatedRevision?: string) => {
     if (savingBatch || saveAttempt.current) return;
     const op = pending[0];
     if (!op || !activeVehicle) return;
     const revision = revalidatedRevision ?? baseRevision.current ?? chassisQuery.data?.chassisRevision ?? null;
     setTireActionModal({
-      tire: op.pneu, targetAction: op.tipo, targetVehicleId: activeVehicle.id,
-      targetSlotCode: op.tipo === 'Mount' ? op.posicao : '',
+      tire: op.pneu, targetAction: op.tipo === 'Move' ? 'Mount' : op.tipo,
+      internalMove: op.tipo === 'Move' ? { from: op.fromPosicao, to: op.posicao } : undefined, targetVehicleId: activeVehicle.id,
+      targetSlotCode: op.tipo !== 'Estocar' ? op.posicao : '',
       initialDetails: { kmFinal: op.kmFinal ?? null, kmVeiculo: op.kmVeiculo ?? (batchKmVeiculo === '' ? null : Number(batchKmVeiculo)), obs: op.obs ?? '', localEstoque: op.localEstoque ?? 'Prateleira A-01' },
       onStage: details => {
         const next = ops.map(item => item.id === op.id ? { ...item, ...details } : item);
@@ -501,12 +498,12 @@ export default function PneusHubPage() {
       if (!op) return t;
       const result = registrarMovimentacao(t, { movId: op.id, tipo: op.tipo, data: date,
         kmFinal: op.kmFinal ?? null, kmVeiculo: kmNum, placa: activeVehicle.placa, modelo: activeVehicle.modelo,
-        veiculoId: activeVehicle.id, obs: op.obs ?? '' });
+        veiculoId: activeVehicle.id, obs: op.tipo === 'Move' ? `Posição ${op.fromPosicao} → ${op.posicao} · ${op.obs ?? ''}` : op.obs ?? '' });
       if (result.erro) throw new Error(result.erro);
       return { ...result.tire,
-        classificacao: op.tipo === 'Mount' ? 'Rodando' as const : 'Estocar' as const,
-        veiculoAtualId: op.tipo === 'Mount' ? activeVehicle.id : '',
-        posicaoAtual: op.tipo === 'Mount' ? op.posicao : '', localEstoque: op.tipo === 'Mount' ? '' : op.localEstoque };
+        classificacao: op.tipo !== 'Estocar' ? 'Rodando' as const : 'Estocar' as const,
+        veiculoAtualId: op.tipo !== 'Estocar' ? activeVehicle.id : '',
+        posicaoAtual: op.tipo !== 'Estocar' ? op.posicao : '', localEstoque: op.tipo !== 'Estocar' ? '' : op.localEstoque };
     });
     setTires(nextTires);
     if (kmNum !== null && kmNum > (Number(activeVehicle.kmAtual) || 0)) {
@@ -570,7 +567,7 @@ export default function PneusHubPage() {
   };
 
   const handleDropOnMountedTire = (sourceId: string, targetId: string) => {
-    if (!canWriteTires || !activeVehicle || sourceId === targetId) return;
+    if (!canWriteTires || !activeVehicle || savingBatch || saveAttempt.current || sourceId === targetId) return;
     const source = allKnownChassisTires.get(sourceId);
     const target = allKnownChassisTires.get(targetId);
     if (!source || !target) return;
@@ -584,17 +581,12 @@ export default function PneusHubPage() {
       return;
     }
 
-    // Troca de posição entre dois pneus já montados (somente sem rascunho pendente)
-    if (draftOps.length > 0) {
-      showToast('Salve ou cancele as alterações pendentes no chassi antes de trocar dois pneus de posição.', 'warning');
-      return;
-    }
     if (source.veiculoAtualId !== activeVehicle.id || target.veiculoAtualId !== activeVehicle.id) {
       showToast('Para trocar posições, arraste um pneu montado sobre outro pneu do mesmo chassi.', 'warning');
       return;
     }
     const kmVehicle = Number(activeVehicle.kmAtual) || 0;
-    const projectedKm = (tire: Pneu) => tire.kmTotal + rodagemDaInstalacao(tire, kmVehicle).pending;
+    const projectedKm = (tire: Pneu) => Math.max(tire.kmTotal + rodagemDaInstalacao(tire, kmVehicle).pending, draftOps.find(op => op.pneuId === tire.id)?.kmFinal ?? 0);
     swapValidation.resetValidation();
     setSwapDraft({
       key: crypto.randomUUID(),
@@ -608,7 +600,7 @@ export default function PneusHubPage() {
 
   const confirmTireSwap = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!swapDraft || !activeVehicle) return;
+    if (!swapDraft || !activeVehicle || savingBatch || saveAttempt.current) return;
     const source = allKnownChassisTires.get(swapDraft.sourceId);
     const target = allKnownChassisTires.get(swapDraft.targetId);
     if (!source || !target || source.veiculoAtualId !== activeVehicle.id || target.veiculoAtualId !== activeVehicle.id) {
@@ -631,78 +623,19 @@ export default function PneusHubPage() {
     const kmVehicle = swapDraft.kmVehicle === '' ? null : Number(swapDraft.kmVehicle);
     const sourcePos = normalizeChassisSlotCode(source.posicaoAtual, activeVehicle.categoria);
     const targetPos = normalizeChassisSlotCode(target.posicaoAtual, activeVehicle.categoria);
-    const sourceDelta = kmSource - Number(source.kmTotal || 0);
-    const targetDelta = kmTarget - Number(target.kmTotal || 0);
-    if (liveMode) {
-      const saved = await runLiveMutation(
-        'post',
-        '/pneus/trocar-posicoes',
-        {
-          pneuOrigemId: source.id,
-          pneuDestinoId: target.id,
-          kmRodadosOrigem: sourceDelta,
-          kmRodadosDestino: targetDelta,
-          kmVeiculo: kmVehicle,
-          obs: `Troca de posição ${sourcePos} ↔ ${targetPos}`,
-        },
-        `Posições dos pneus #${source.fogo} e #${target.fogo} trocadas. KM atualizado.`,
-        true,
-        swapDraft.key,
-        {
-          onError: (err) => {
-            swapValidation.applyServerError(err);
-          },
-        }
-      );
-      if (saved) {
-        closeSwapModal();
-        setDraggedTireId(null);
-      }
-      return;
+    const result = stageMoveInDraft(draftOps, persistedMounted, source, targetPos, activeVehicle.categoria);
+    if (result.error) { showToast(result.error, 'error'); return; }
+    const next = result.nextOps.map(op => {
+      if (op.pneuId === source.id) return { ...op, kmFinal: kmSource, kmVeiculo: kmVehicle, obs: op.obs ?? `Troca de posição ${sourcePos} → ${targetPos}` };
+      if (op.pneuId === target.id) return { ...op, kmFinal: kmTarget, kmVeiculo: kmVehicle, obs: op.obs ?? `Troca de posição ${targetPos} → ${sourcePos}` };
+      return op;
+    });
+    if (!draftOps.length) baseRevision.current = chassisQuery.data?.chassisRevision ?? null;
+    if (kmVehicle !== null) {
+      kmEdited.current = true;
+      setBatchKmVeiculo(String(Math.max(Number(batchKmVeiculo) || 0, kmVehicle)));
     }
-    const date = today();
-    const sourceMove = registrarMovimentacao(source, {
-      movId: `swap-${Date.now()}-a`,
-      tipo: 'AddKm',
-      data: date,
-      kmFinal: kmSource,
-      placa: activeVehicle.placa,
-      modelo: activeVehicle.modelo,
-      veiculoId: activeVehicle.id,
-      kmVeiculo: kmVehicle,
-      obs: `Troca de posição ${sourcePos} → ${targetPos} com pneu #${target.fogo}`,
-    });
-    const targetMove = registrarMovimentacao(target, {
-      movId: `swap-${Date.now()}-b`,
-      tipo: 'AddKm',
-      data: date,
-      kmFinal: kmTarget,
-      placa: activeVehicle.placa,
-      modelo: activeVehicle.modelo,
-      veiculoId: activeVehicle.id,
-      kmVeiculo: kmVehicle,
-      obs: `Troca de posição ${targetPos} → ${sourcePos} com pneu #${source.fogo}`,
-    });
-    if (sourceMove.erro || targetMove.erro) {
-      showToast(sourceMove.erro || targetMove.erro || 'Não foi possível registrar a troca.', 'error');
-      return;
-    }
-    const nextTires = tires.map((t) => {
-      if (t.id === source.id)
-        return { ...sourceMove.tire, classificacao: 'Rodando' as const, veiculoAtualId: activeVehicle.id, posicaoAtual: targetPos, localEstoque: '' };
-      if (t.id === target.id)
-        return { ...targetMove.tire, classificacao: 'Rodando' as const, veiculoAtualId: activeVehicle.id, posicaoAtual: sourcePos, localEstoque: '' };
-      return t;
-    });
-    setTires(nextTires);
-    const changes =
-      kmVehicle == null
-        ? []
-        : syncOdometers([activeVehicle.id], fuelings, maintenances, 'troca de posição dos pneus', trips, nextTires);
-    showToast(
-      `Posições dos pneus #${source.fogo} e #${target.fogo} trocadas. KM atualizado no histórico.` +
-        (changes.length ? ` ${changes.join(' · ')}` : '')
-    );
+    setDraftOps(next);
     setSwapDraft(null);
     setDraggedTireId(null);
   };
@@ -739,6 +672,10 @@ export default function PneusHubPage() {
               handleStageMount(sel, slot.code);
               return;
             }
+            if (sel && sel.id !== id && selIsMountedEffective) {
+              handleDropOnMountedTire(sel.id, id);
+              return;
+            }
             setSelectedTireForActionId((p) => (p === id ? null : id));
           }}
           onDragStartTire={(id) => {
@@ -765,9 +702,9 @@ export default function PneusHubPage() {
         title={
           slotConflictMsg
             ? `Conflito em ${slot.code}: ${slotConflictMsg}`
-            : `Posição vaga: ${slot.label}${canWriteTires && sel ? '. Clique para montar o pneu selecionado no lote.' : ''}`
+            : `Posição vaga: ${slot.label}${canWriteTires && sel ? selIsMountedEffective ? '. Clique para mover o pneu selecionado no lote.' : '. Clique para montar o pneu selecionado no lote.' : ''}`
         }
-        aria-label={`Posição vaga: ${slot.label}${canWriteTires && sel ? '. Montar pneu selecionado.' : ''}`}
+        aria-label={`Posição vaga: ${slot.label}${canWriteTires && sel ? selIsMountedEffective ? '. Mover pneu selecionado.' : '. Montar pneu selecionado.' : ''}`}
         onDragOver={(e) => {
           if (canWriteTires) e.preventDefault();
         }}
@@ -778,7 +715,7 @@ export default function PneusHubPage() {
         }}
         onClick={() => {
           if (canWriteTires && sel && activeVehicle) {
-            if (draftView.effectiveAvailable.some((a) => a.id === sel.id)) {
+            if (draftView.effectiveAvailable.some((a) => a.id === sel.id) || selIsMountedEffective) {
               handleStageMount(sel, slot.code);
             } else {
               showToast('Para mover um pneu já montado, retire-o primeiro ou arraste sobre outro pneu.', 'info');
@@ -1178,7 +1115,7 @@ export default function PneusHubPage() {
                   {draftOps.map((op) => {
                     const opConflict =
                       batchConflict?.byTireId[op.pneuId] ||
-                      (op.tipo === 'Mount' ? batchConflict?.bySlot[op.posicao] : batchConflict?.bySlot[op.fromPosicao]);
+                      (op.tipo !== 'Estocar' ? batchConflict?.bySlot[op.posicao] : batchConflict?.bySlot[op.fromPosicao]);
                     return (
                       <span
                         key={op.id}
@@ -1187,7 +1124,8 @@ export default function PneusHubPage() {
                       >
                         <span className="mono font-bold">#{op.pneu.fogo}</span>
                         <span>
-                          {op.tipo === 'Mount' ? `Montar → ${op.posicao}` : `Retirar de ${op.fromPosicao} → Estoque`}
+                          {op.tipo === 'Mount' ? `Montar → ${op.posicao}` : op.tipo === 'Estocar' ? `Retirar de ${op.fromPosicao} → Estoque`
+                            : `${draftOps.some(other => other.tipo === 'Move' && other.pneuId !== op.pneuId && !!op.swapGroup && other.swapGroup === op.swapGroup) ? 'Trocar posições' : 'Mover'} · ${op.fromPosicao} → ${op.posicao}`}
                         </span>
                         <button type="button" className="ef-batch-undo-btn" aria-label={`Editar movimentação do pneu #${op.pneu.fogo}`}
                           disabled={savingBatch || !!saveAttempt.current} onClick={() => reviewOperations(draftOps, [op])}><Pencil size={12} /></button>
@@ -1397,7 +1335,7 @@ export default function PneusHubPage() {
 
       {/* Modal escolher posição (adiciona direto no rascunho em lote!) */}
       {slotPickerOpen && sel && activeVehicle && (
-        <Modal title={`Montar pneu #${sel.fogo} no lote`} onClose={() => setSlotPickerOpen(false)}>
+        <Modal title={`${selIsMountedEffective ? 'Mover' : 'Montar'} pneu #${sel.fogo} no lote`} onClose={() => setSlotPickerOpen(false)}>
           <div className="space-y-4">
             <p className="ef-t13" style={{ color: 'var(--ink2)' }}>
               Escolha a posição livre no veículo <b className="mono">{activeVehicle.placa}</b>. O pneu será incluído

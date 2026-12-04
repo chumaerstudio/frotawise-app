@@ -77,6 +77,7 @@ export interface TireDraftDetails {
   localEstoque: string;
 }
 interface TireActionModalState {
+  internalMove?: { from: string; to: string };
   onStage?: (details: TireDraftDetails) => void;
   initialDetails?: TireDraftDetails;
   tire: Pneu;

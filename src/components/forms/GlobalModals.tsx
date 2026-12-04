@@ -860,7 +860,7 @@ export const GlobalModals: React.FC = () => {
     const veiculoId = targetAction === 'Mount' ? (targetVehicleId || tireNow.veiculoAtualId) : tireNow.veiculoAtualId;
     const veiculo = vehicles.find((v) => v.id === veiculoId);
     const reading = actionKmVeiculoInput === '' ? veiculo?.kmAtual ?? 0 : Number(actionKmVeiculoInput);
-    const settle = ['Estocar', 'Recapar', 'Sucatear'].includes(targetAction);
+    const settle = !!tireActionModal.internalMove || ['Estocar', 'Recapar', 'Sucatear'].includes(targetAction);
     const calc = calcularMovimentacaoComRodagem(tireNow, kmFinal, reading, settle);
     const mileage = rodagemDaInstalacao(tireNow, reading);
     return { tireNow, kmInicial, kmFinal, calc, veiculo, mileage, settle };
@@ -2138,7 +2138,9 @@ export const GlobalModals: React.FC = () => {
       {tireActionModal && (!liveMode || capabilities.canManageTires) && (
         <Modal
           title={`Pneu Fogo #${tireActionModal.tire.fogo} · ${
-            tireActionModal.targetAction === 'AddKm'
+            tireActionModal.internalMove
+              ? `Mover ${tireActionModal.internalMove.from} → ${tireActionModal.internalMove.to}`
+              : tireActionModal.targetAction === 'AddKm'
               ? 'Lançar KM'
               : tireActionModal.targetAction === 'Mount'
               ? `Montar em ${tireActionModal.targetSlotCode}`
@@ -2201,7 +2203,7 @@ export const GlobalModals: React.FC = () => {
                           const nextVal = e.target.value;
                           setActionKmInput(nextVal);
                           let nextKmVeic = actionKmVeiculoInput;
-                          if (!actionKmVeiculoEdited && veiculo && !['Estocar', 'Recapar', 'Sucatear'].includes(tireActionModal.targetAction)) {
+                          if (!tireActionModal.internalMove && !actionKmVeiculoEdited && veiculo && !['Estocar', 'Recapar', 'Sucatear'].includes(tireActionModal.targetAction)) {
                             const parsed = nextVal === '' ? null : Number(nextVal);
                             const delta = parsed !== null && Number.isFinite(parsed) && parsed >= kmInicial ? parsed - kmInicial : 0;
                             nextKmVeic = String((Number(veiculo.kmAtual) || 0) + delta);
@@ -2449,7 +2451,7 @@ export const GlobalModals: React.FC = () => {
                       <span style={{ color: 'var(--ink2)' }}>· {h.modelo}</span>
                       <div className="ef-t12_5" style={{ color: 'var(--mute)' }}>
                         {formatDateBR(h.data)} · {h.obs}
-                        {h.tipo ? ` · ${h.tipo === 'AddKm' ? 'Lançamento de KM' : h.tipo}` : ''}
+                        {h.tipo ? ` · ${h.tipo === 'AddKm' ? 'Lançamento de KM' : h.tipo === 'Move' ? 'Mover' : h.tipo}` : ''}
                       </div>
                       {h.kmInicial !== undefined && h.kmFinal !== undefined && (
                         <div className="mono ef-t12_5" style={{ color: 'var(--ink2)' }}>

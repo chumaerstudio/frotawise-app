@@ -10,12 +10,20 @@ import type {
 } from '@/services/paginatedApi';
 import { FrotaWiseApiError, normalizeApiError } from '@/lib/errors';
 
-export type ChassisDraftOp = Partial<TireDraftDetails> & (
+export type ChassisDraftOp = Partial<TireDraftDetails> & { swapGroup?: string } & (
   | {
       id: string;
       tipo: 'Mount';
       pneuId: string;
       pneu: Pneu;
+      posicao: string;
+    }
+  | {
+      id: string;
+      tipo: 'Move';
+      pneuId: string;
+      pneu: Pneu;
+      fromPosicao: string;
       posicao: string;
     }
   | {
@@ -90,7 +98,15 @@ export function computeChassisDraftView(
   }
 
   for (const op of draftOps) {
-    if (op.tipo === 'Mount') {
+    if (op.tipo === 'Move') {
+      for (const [slot, tire] of mountedBySlot) {
+        if (tire.id === op.pneuId) mountedBySlot.delete(slot);
+      }
+    }
+  }
+
+  for (const op of draftOps) {
+    if (op.tipo !== 'Estocar') {
       const normSlot = normalizeChassisSlotCode(op.posicao, categoria);
       // Garante que o mesmo pneu não fique em dois slots simultaneamente
       for (const [slotKey, tire] of mountedBySlot.entries()) {
@@ -147,20 +163,11 @@ export function stageMountInDraft(
   const normSlot = normalizeChassisSlotCode(slotCode, categoria);
   if (!normSlot) return { nextOps: [...draftOps], error: 'Posição inválida no chassi.' };
 
-  // Impede montar pneu que já foi marcado para montagem em outra posição ou removido neste lote
-  const alreadyMountedInDraft = draftOps.find(
-    (op): op is Extract<ChassisDraftOp, { tipo: 'Mount' }> =>
-      op.tipo === 'Mount' && op.pneuId === tire.id
-  );
-  if (alreadyMountedInDraft) {
-    if (normalizeChassisSlotCode(alreadyMountedInDraft.posicao, categoria) === normSlot) {
-      return { nextOps: [...draftOps] };
-    }
-    return {
-      nextOps: [...draftOps],
-      error: `O pneu #${tire.fogo} já está pendente na posição ${alreadyMountedInDraft.posicao}.`,
-    };
+  if (persistedMounted.some(item => item.id === tire.id) ||
+      draftOps.some(op => op.tipo === 'Mount' && op.pneuId === tire.id)) {
+    return stageMoveInDraft(draftOps, persistedMounted, tire, normSlot, categoria);
   }
+
   if (draftOps.some((op) => op.tipo === 'Estocar' && op.pneuId === tire.id)) {
     return {
       nextOps: [...draftOps],
@@ -174,7 +181,7 @@ export function stageMountInDraft(
   );
 
   // Verifica se há pneu persistido ocupando esse slot que ainda não foi retirado
-  const persistedOccupant = persistedMounted.find(
+  const persistedOccupant = computeChassisDraftView(persistedMounted, [], nextOps, '', categoria).effectiveMounted.find(
     (t) => normalizeChassisSlotCode(t.posicaoAtual, categoria) === normSlot
   );
   if (
@@ -184,14 +191,15 @@ export function stageMountInDraft(
     if (persistedOccupant.id === tire.id) {
       return { nextOps: [...draftOps] };
     }
+    const original = persistedMounted.find(item => item.id === persistedOccupant.id) ?? persistedOccupant;
     nextOps = [
-      ...nextOps,
+      ...nextOps.filter(op => op.pneuId !== persistedOccupant.id),
       {
         id: `est-${persistedOccupant.id}-${normSlot}`,
         tipo: 'Estocar',
         pneuId: persistedOccupant.id,
-        pneu: persistedOccupant,
-        fromPosicao: normSlot,
+        pneu: original,
+        fromPosicao: normalizeChassisSlotCode(original.posicaoAtual, categoria),
         localEstoque: persistedOccupant.localEstoque || defaultStockLoc,
       },
     ];
@@ -208,6 +216,36 @@ export function stageMountInDraft(
     },
   ];
 
+  return { nextOps };
+}
+
+export function stageMoveInDraft(
+  draftOps: readonly ChassisDraftOp[], persistedMounted: readonly Pneu[],
+  tire: Pneu, slotCode: string, categoria?: string
+): { nextOps: ChassisDraftOp[]; error?: string } {
+  const view = computeChassisDraftView(persistedMounted, [], draftOps, tire.veiculoAtualId, categoria);
+  const source = view.effectiveMounted.find(item => item.id === tire.id);
+  const destination = normalizeChassisSlotCode(slotCode, categoria);
+  if (!source || !destination) return { nextOps: [...draftOps], error: 'Pneu ou posição inválida para rodízio.' };
+  if (source.posicaoAtual === destination) return { nextOps: [...draftOps] };
+  const target = view.effectiveMounted.find(item => item.posicaoAtual === destination);
+  const swapGroup = target ? crypto.randomUUID() : undefined;
+  const assignments = [{ tire: source, slot: destination }];
+  if (target) assignments.push({ tire: target, slot: source.posicaoAtual });
+  const nextOps = [...draftOps];
+  for (const assignment of assignments) {
+    const existing = nextOps.find(op => op.pneuId === assignment.tire.id);
+    const persisted = persistedMounted.find(item => item.id === assignment.tire.id);
+    if (!persisted && existing?.tipo !== 'Mount') return { nextOps: [...draftOps], error: 'O pneu pertence a outro veículo.' };
+    const op: ChassisDraftOp = existing?.tipo === 'Mount'
+      ? { ...existing, posicao: assignment.slot }
+      : { ...existing, id: existing?.id ?? `move-${assignment.tire.id}-${crypto.randomUUID()}`, tipo: 'Move',
+          pneuId: assignment.tire.id, pneu: existing?.pneu ?? persisted!,
+          fromPosicao: persisted!.posicaoAtual, posicao: assignment.slot };
+    const index = nextOps.findIndex(item => item.pneuId === op.pneuId);
+    if (index < 0) nextOps.push({ ...op, swapGroup });
+    else nextOps[index] = { ...op, swapGroup };
+  }
   return { nextOps };
 }
 
@@ -234,7 +272,7 @@ export function stageUnmountInDraft(
   }
   const fromSlot = normalizeChassisSlotCode(persisted.posicaoAtual, categoria);
   return [
-    ...draftOps,
+    ...draftOps.filter(op => op.pneuId !== tire.id),
     {
       id: `est-${persisted.id}-${fromSlot}`,
       tipo: 'Estocar',
@@ -256,17 +294,21 @@ export function undoDraftOp(
   opId: string,
   categoria?: string
 ): ChassisDraftOp[] {
-  const target = draftOps.find((op) => op.id === opId);
-  if (!target) return [...draftOps];
-  if (target.tipo === 'Estocar') {
-    const slot = normalizeChassisSlotCode(target.fromPosicao, categoria);
-    return draftOps.filter(
-      (op) =>
-        op.id !== opId &&
-        !(op.tipo === 'Mount' && normalizeChassisSlotCode(op.posicao, categoria) === slot)
-    );
+  const group = draftOps.find(op => op.id === opId)?.swapGroup;
+  const removed = new Set(draftOps.filter(op => op.id === opId || (group && op.swapGroup === group)).map(op => op.id));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const restored = draftOps.flatMap(op => removed.has(op.id) && op.tipo !== 'Mount'
+      ? [normalizeChassisSlotCode(op.fromPosicao, categoria)] : []);
+    for (const op of draftOps) {
+      if (!removed.has(op.id) && op.tipo !== 'Estocar' && restored.includes(normalizeChassisSlotCode(op.posicao, categoria))) {
+        removed.add(op.id);
+        changed = true;
+      }
+    }
   }
-  return draftOps.filter((op) => op.id !== opId);
+  return draftOps.filter(op => !removed.has(op.id));
 }
 
 function operationKm(op: ChassisDraftOp): number {
@@ -294,6 +336,11 @@ export function buildChassisBatchPayload(
       expectedKmTotal: op.pneu.kmTotal,
     }));
 
+  const moves: ChassisBatchOperationPayload[] = draftOps
+    .filter((op): op is Extract<ChassisDraftOp, { tipo: 'Move' }> => op.tipo === 'Move')
+    .map(op => ({ tipo: 'Move', pneuId: op.pneuId, fromPosicao: op.fromPosicao, posicao: op.posicao,
+      kmRodados: operationKm(op), expectedKmTotal: op.pneu.kmTotal, obs: op.obs ?? '' }));
+
   const mounts: ChassisBatchOperationPayload[] = draftOps
     .filter((op): op is Extract<ChassisDraftOp, { tipo: 'Mount' }> => op.tipo === 'Mount')
     .map((op) => ({
@@ -309,7 +356,7 @@ export function buildChassisBatchPayload(
     veiculoId,
     expectedRevision: expectedRevision || null,
     kmVeiculo: kmVeiculo != null && Number.isFinite(kmVeiculo) ? kmVeiculo : null,
-    operacoes: [...unmounts, ...mounts],
+    operacoes: [...unmounts, ...moves, ...mounts],
   };
 }
 
